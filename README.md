@@ -1,211 +1,136 @@
-<!-- ---
-!-- Timestamp: 2026-06-12
-!-- Author: ywatanabe
-!-- File: /home/ywatanabe/proj/scitex-agentic-journal/README.md
-!-- --- -->
+# SciTeX Agentic Journal (<code>scitex-agentic-journal</code>)
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/scitex-ai/scitex-sdk/main/docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="320">
+  <a href="https://scitex.ai">
+    <img src="https://raw.githubusercontent.com/scitex-ai/scitex-sdk/main/docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="400">
+  </a>
 </p>
 
-# SciTeX Agentic Journal (`scitex-agentic-journal`)
+<p align="center"><b>A journal substrate where submissions are checked against their own evidence, and reviews from any source are filed per claim.</b></p>
 
-[![PyPI](https://img.shields.io/pypi/v/scitex-agentic-journal.svg)](https://pypi.org/project/scitex-agentic-journal/)
-[![Python](https://img.shields.io/pypi/pyversions/scitex-agentic-journal.svg)](https://pypi.org/project/scitex-agentic-journal/)
-[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
-[![CI](https://github.com/ywatanabe1989/scitex-agentic-journal/actions/workflows/pr-ci.yml/badge.svg?branch=develop)](https://github.com/ywatanabe1989/scitex-agentic-journal/actions/workflows/pr-ci.yml)
-[![coverage](https://img.shields.io/codecov/c/github/ywatanabe1989/scitex-agentic-journal)](https://codecov.io/gh/ywatanabe1989/scitex-agentic-journal)
+<p align="center">
+  <a href="src/scitex_agentic_journal/_skills/scitex-agentic-journal/SKILL.md">Full Documentation</a> · <code>uv pip install "scitex-agentic-journal[all]"</code>
+</p>
 
-ARA-native AI-reviewed open publishing on top of [Clew](https://github.com/ywatanabe1989/scitex-clew).
+<!-- scitex-badges:start -->
+<p align="center">
+  <a href="https://pypi.org/project/scitex-agentic-journal/"><img src="https://img.shields.io/pypi/v/scitex-agentic-journal?label=pypi" alt="pypi"></a>
+  <a href="https://pypi.org/project/scitex-agentic-journal/"><img src="https://img.shields.io/pypi/pyversions/scitex-agentic-journal?label=python" alt="python"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/scitex-ai/scitex-agentic-journal/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/scitex-ai/scitex-agentic-journal/ci.yml?branch=develop&label=tests" alt="tests"></a>
+  <a href="https://codecov.io/gh/scitex-ai/scitex-agentic-journal"><img src="https://img.shields.io/codecov/c/github/scitex-ai/scitex-agentic-journal/develop?label=cov" alt="cov"></a>
+</p>
+<!-- scitex-badges:end -->
 
-> **Status:** alpha. Structural intake, review/decision engines, identifier/publish interfaces and a leaf-owned author portal are implemented. Their availability depends on configured adapters; an intake pass is not a completed scientific review or publication. See [the author portal contract](docs/dev/author-portal.md) for web behavior and limits.
+> **Status: alpha.** Passing admission is a structural and evidence check, not a completed scientific review or a publication. Review, persistent-ID and publish stages run only with configured adapters.
 
-## What it is
+---
 
-`scitex-agentic-journal` is the **journal substrate** of SciTeX: a publication venue where **AI agents — not volunteer reviewers — perform peer review, copy-edit, and publication-readiness work**. Human authors still write and revise; AI agents read, run, verify, critique, and decide.
+## Problem and Solution
 
-Concretely the package provides:
+| # | Problem | Solution |
+|---|---------|----------|
+| 1 | **Unverifiable submissions** — a manuscript arrives as a PDF; nobody can tell whether its claims came from the code and data it cites. | **Admission against evidence** — a sealed bundle is checked for ORCID, a clonable pinned commit, SciTeX form and evidence for every main claim; author code runs only in a sandbox. |
+| 2 | **Reviews lose their target** — free-text reports cannot be matched to the claims they judge, and reviewers may be the authors. | **Per-claim review ingestion** — reports from humans, external services or agent panels are filed per claim against the evidence graph; unknown claims and authors-as-reviewers are refused. |
+| 3 | **Acceptance is a one-off stamp** — a verdict given at acceptance is not visible where the paper is read. | **Re-review badge** — the latest decision is exposed as a paper-level status that the Live Paper viewer shows next to the paper. |
 
-- A **submission intake** that ingests a manuscript bundle (LaTeX + claims + DAG + code repo + ORCID).
-- **Gate-1 structural checks** (ORCID resolvable, code repo cloneable, Clew DAG present + verifying ≥1 claim).
-- An **agent review** stage (Spartan/Qwen-class reviewer agents): reproducibility re-run, claim verification, novelty triangulation, methodology critique.
-- An **editorial decision** stage (accept / revise / reject) backed by the review record.
-- A **publish hand-off** to [`scitex-live-paper`](https://github.com/ywatanabe1989/scitex-live-paper) with a persistent ID (sandbox → Zenodo DOI → JaLC).
+## Quick Start
 
-The package is **not** a new claim model and **not** a new manuscript format. It consumes Clew's claim/DAG model and emits Live Paper bundles.
-
-## What problem does it solve?
-
-Traditional peer review is slow, opaque, volunteer-limited, and cannot keep pace with the preprint flood. Meanwhile AI agents can now read, run, and verify the entire research workflow — code, data, claims, provenance — in minutes. `scitex-agentic-journal` turns that capability into a publication venue with auditable AI-driven editorial decisions.
-
-## MVP loop
-
-```
-   submit → agent review → decision → publish
-```
-
-The MVP collapses the long pipeline into the smallest loop that is end-to-end useful:
-
-1. **submit** — accept a manuscript bundle through CLI / MCP and persist it with provenance.
-2. **agent review** — run a single reviewer agent against the bundle and persist its report.
-3. **decision** — apply rule-based editorial logic over the review record → `accept | revise | reject`.
-4. **publish** — emit a Live Paper bundle (accepted) or a revision packet (revise) and stamp a persistent ID.
-
-Issues [`#2`](https://github.com/ywatanabe1989/scitex-agentic-journal/issues/2)–[`#9`](https://github.com/ywatanabe1989/scitex-agentic-journal/issues/9) track this MVP loop. Post-MVP work (multi-reviewer panels, JaLC, reviewer dashboard, MCP server, AGPL/CLA polish) is deferred.
-
-## Architecture
-
-```
-+--------------+        Clew claim/DAG        +---------------------+
-| scitex-clew  +----- (read, never owned) --->| scitex-agentic-     |
-+--------------+                              |     journal         |
-                                              |                     |
-+----------------+   literature triangulation |  +--------------+   |
-| scitex-scholar +--- (read) ---------------->|  | submission   |   |
-+----------------+                            |  | intake (M1)  |   |
-                                              |  +------+-------+   |
-                                              |         |           |
-                                              |         v           |
-                                              |  +--------------+   |
-                                              |  | reviewer     |   |
-                                              |  | agent (M2)   |   |
-                                              |  +------+-------+   |
-                                              |         |           |
-                                              |         v           |
-                                              |  +--------------+   |
-                                              |  | decision     |   |
-                                              |  | engine (M3)  |   |
-                                              |  +------+-------+   |
-                                              |         |           |
-                                              |         v           |
-                                              |  +--------------+   |
-                                              |  | publish (M5) +--+|
-                                              |  +--------------+ ||
-                                              +---------------------+
-                                                                  ||
-+-----------------+                              hand-off bundle  ||
-| scitex-live-    |<------------------------------------------------+
-|   paper         |
-+-----------------+
-
-+----------------+ reviewer dashboard surface
-| scitex-hub     |<-- (optional Django app, M6)
-+----------------+
+```bash
+scitex-agentic-journal bundle seal     ./submission      # hash every file into submission.json
+scitex-agentic-journal bundle validate ./submission      # check against the submission contract
+scitex-agentic-journal bundle submit   ./submission      # record it as aj-<16 hex digits>
+scitex-agentic-journal admission evaluate aj-0123456789abcdef
+scitex-agentic-journal preprint create   aj-0123456789abcdef v1.0.0 --dry-run
+scitex-agentic-journal reviews ingest    aj-0123456789abcdef report.json source.json
 ```
 
-The dependency direction is strict: data flows in only from `scitex-clew` /
-`scitex-scholar`, and flows out only to `scitex-live-paper`. The package
-hosts on `scitex-hub` but does not depend on it for review correctness.
+Records are written under `$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/`
+(default `~/.scitex/agentic-journal`). Every command takes `--json`. The bundle
+layout and admission checks are described in the
+[contract-submission skill](src/scitex_agentic_journal/_skills/scitex-agentic-journal/17_contract-submission.md);
+runnable Gate-1 demos live in [`examples/`](examples/README.md).
 
-## Full pipeline (design target)
+From Python, a host reads the paper-level verdict for a persistent ID:
 
+```python
+from scitex_agentic_journal import resolve_badge_for_paper
+
+badge = resolve_badge_for_paper("10.5281/zenodo.1234567")  # None if unknown
 ```
-   submit (manuscript + project repo + Clew DAG)
-      |
-      v
-   gate 1: ORCID + code repo + DAG completeness check
-      |
-      v
-   gate 2: AI review (Spartan / Qwen-class reviewer agents)
-      |     - reproducibility re-run + claim verify
-      |     - novelty + literature triangulation (Scholar)
-      |     - methodology critique
-      |
-      v
-   gate 3: editorial decision (accept / revise / reject)
-      |
-      v
-   gate 4: persistent ID
-      |       (JaLC after incorporation; Zenodo DOI interim;
-      |        sandbox-DOI for dev)
-      |
-      v
-   publish -> Live Paper (`scitex-live-paper`)
-```
-
-## Dependency direction
-
-```
-scitex-agentic-journal   --reads-->   scitex-clew         (claim model + DAG)
-scitex-agentic-journal   --reads-->   scitex-scholar      (literature triangulation)
-scitex-agentic-journal   --emits-->   scitex-live-paper   (rendered artefact)
-scitex-agentic-journal   --hosts-on-> scitex-hub          (reviewer dashboard, auth)
-```
-
-- The **claim** data model is owned by `scitex-clew` (decision locked in). Agentic-journal is a **consumer** — it does not define new claim types; it reads `VerificationStatus`, the DAG, and the hash-verified provenance graph.
-- After acceptance, agentic-journal hands the manuscript bundle (LaTeX + claims + DAG + assets) to `scitex-live-paper` for rendering.
-- Hosting (web UI, Auth via Gitea, app surface) is provided by `scitex-hub`. Agentic-journal ships an optional Django app for the reviewer dashboard.
-
-## Structural intake and subsequent workflows
-
-1. Define `Submission` schema (manuscript bundle + ORCID + code repo URL + clew project path).
-2. Implement gate 1 only: structural checks against the submitted bundle — no AI review yet.
-   - ORCID resolvable
-   - code repo cloneable
-   - clew DAG present and `clew claim verify` returns ≥ 1 green claim
-3. CLI: `scitex-agentic-journal submit ./paper/` returns gate-1 verdict (pass / fail + reasons).
-4. No mocks. No silent fallbacks. Real errors with guidance.
-
-Subsequent workflow modules (adapter configuration is required):
-
-- **M2** — AI review (Spartan Qwen reviewer agents): reproducibility re-run, claim verify, novelty triangulation, methodology critique.
-- **M3** — Editorial decision engine (accept / revise / reject) over the review record.
-- **M4** — Persistent ID (sandbox → Zenodo → JaLC).
-- **M5** — Publish hand-off to `scitex-live-paper`.
-- **M6** — Leaf-owned author portal and authenticated record reads (Django app).
-- **M7** — MCP server for agents.
 
 ## Installation
 
 ```bash
-pip install scitex-agentic-journal           # CLI + library
-pip install scitex-agentic-journal[mcp]      # + MCP server for agents
-pip install scitex-agentic-journal[dev]      # + dev/test extras
+uv pip install "scitex-agentic-journal[all]"
 ```
 
-From source:
+Requires Python >= 3.10. Running author code during admission additionally
+needs `scitex-agent-container>=0.42.0` (`--executor sac`) or Apptainer
+(`--executor apptainer`).
 
-```bash
-git clone https://github.com/ywatanabe1989/scitex-agentic-journal.git
-cd scitex-agentic-journal
-pip install -e ".[dev]"
-pytest tests/
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph contract["contract path"]
+        bundle["submission bundle<br/>(manuscript, evidence report,<br/>review packet, repo commit)"] --> bsubmit["bundle submit"]
+        bsubmit --> admission["admission evaluate<br/>(ORCID, repository,<br/>SciTeX form, evidence)"]
+        admission --> preprint["preprint create"]
+        preprint --> reviews["reviews ingest<br/>(per-claim findings)"]
+    end
+    subgraph legacy["legacy intake"]
+        submit["submit<br/>(Gate-1)"] --> review["review"]
+        review --> decide["decide"]
+        decide --> publish["publish<br/>(persistent ID, hand-off)"]
+        decide --> badge["re-review badge"]
+    end
 ```
 
-## Demo
+<p align="center"><sub><b>Figure 1.</b> The two intake paths. Each stage writes a record under <code>$SCITEX_AGENTIC_JOURNAL_HOME/submissions/&lt;id&gt;/</code>.</sub></p>
 
-The pipeline commands invoke implemented workflow modules. Structural intake
-contacts ORCID/Git and runs Clew checks; review and publication require their
-own configured adapters and records. Inspect the installed commands without
-executing those operations:
+The contract path covers the stages before review. The legacy intake carries
+a submission through review, decision and publish; `decide` refuses review
+records that do not come from a live adapter. The design is in
+[docs/design/01_contract-submission-and-independent-review.md](docs/design/01_contract-submission-and-independent-review.md).
 
-```sh
-scitex-agentic-journal --version
-scitex-agentic-journal --help
-scitex-agentic-journal submit --help
-scitex-agentic-journal review --help
-scitex-agentic-journal decide --help
-scitex-agentic-journal publish --help
-```
+## Four Interfaces
 
-Library demos for the Gate-1 ORCID resolver (#2) and code-repo
-cloneability check (#3) live under [`examples/`](examples/README.md).
-
-## 4 Interfaces
-
-The alpha package exposes the following interfaces. Inspect the installed help
-and configured adapters before running workflows:
-
-| Interface | Surface | Current boundary |
+| Interface | Entry point | Current boundary |
 |---|---|---|
-| **CLI** | `scitex-agentic-journal {submit,review,decide,publish}` | Real workflow modules; configured adapters determine execution |
-| **Library** | `_gate1`, `_submit`, `_review`, `_decide`, `_publish` | Structural checks and persisted workflow records |
-| **MCP server** | `scitex_agentic_journal._mcp` | Passive catalogue and prototype server; every registered handler raises `NotImplementedError`, CLI tool list is empty |
-| **Django app** | `scitex_agentic_journal._django` | Author guidance, explicit text intake, per-user archive, recorded review/decision reads |
+| CLI | `scitex-agentic-journal` | `bundle`, `admission`, `preprint`, `reviews`, legacy `submit`/`review`/`decide`/`publish`, `gui`; `--help-recursive` lists all |
+| Python API | `import scitex_agentic_journal` | `resolve_badge_for_paper`, `verdict_to_status`, `ReReviewBadge`, `build_hub_resolver`, `HUB_APP_MANIFEST` |
+| Django app | `scitex_agentic_journal._django` | Author portal: guidance, text intake, per-user archive, review/decision reads ([contract](docs/dev/author-portal.md)); standalone via `scitex-agentic-journal gui open` |
+| Skills | `scitex-agentic-journal skills list` | Workflow pages for agents, starting at [SKILL.md](src/scitex_agentic_journal/_skills/scitex-agentic-journal/SKILL.md) |
+
+<p align="center"><sub><b>Table 1.</b> Interfaces and their current scope. No MCP tools are served yet (<code>scitex-agentic-journal mcp list-tools</code> is empty).</sub></p>
+
+## SciTeX Ecosystem
+
+```mermaid
+flowchart LR
+    clew["scitex-clew"] -->|evidence-bundle, rerun-report<br/>vendored schema; clew CLI, no import| aj["<b>scitex-agentic-journal</b>"]
+    lp["scitex-live-paper"] -->|evidence-report, review-packet<br/>vendored schema, no import| aj
+    aj -->|re-review badge, accepted bundle<br/>no import| lp
+    aj -->|sac sandbox exec<br/>CLI| sac["scitex-agent-container"]
+    sdk["scitex-sdk"] -->|app runtime, UI shell| aj
+    dev["scitex-dev"] -->|linter validate-files<br/>skills entry point| aj
+```
+
+<p align="center"><sub><b>Figure 2.</b> scitex-agentic-journal and the packages it is most often used with.</sub></p>
+
+- **scitex-clew** owns the claim and provenance model. The journal validates its released evidence-bundle and rerun-report formats from vendored schemas, runs `clew dag --claims --json` at Gate-1 and `clew bundle rerun` inside the sandbox; it never imports clew.
+- **scitex-live-paper** owns the evidence-report and review-packet contracts the bundle carries, and the viewer. The journal produces the paper-level re-review badge (`ReReviewBadge`, handed to live-paper's `BundleContext.re_review_badge` by the host resolver) and the accepted-bundle envelope; neither package imports the other.
+- **scitex-agent-container** runs author code for the executability and reproduction checks through its public `sac sandbox exec` CLI.
+- **scitex-sdk** supplies the app runtime and UI shell for the Django app and the standalone GUI; **scitex-hub** mounts that app.
+- **scitex-dev** runs the SciTeX-form lint on submitted repositories and discovers this package's skills through the `scitex_dev.skills` entry point.
 
 ## Part of SciTeX
 
-`scitex-agentic-journal` is part of [SciTeX](https://scitex.ai).
+`scitex-agentic-journal` is part of [**SciTeX**](https://scitex.ai).
+
+The SciTeX system follows the Four Freedoms for Research below, inspired by [the Free Software Definition](https://www.gnu.org/philosophy/free-sw.en.html):
 
 >Four Freedoms for Research
 >
@@ -216,42 +141,8 @@ and configured adapters before running workflows:
 >
 >AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
 
-Upstream dependencies:
-
-| Package | Provides | Used here for |
-|---------|----------|---------------|
-| `scitex-clew`    | claim model + DAG + verification | submission gate, AI review evidence |
-| `scitex-scholar` | literature search                | novelty / triangulation in AI review |
-| `scitex-writer`  | manuscript bundle format         | submission ingestion |
-| `scitex-hub`     | hosting (web UI, Auth, app store)| reviewer dashboard surface |
-| `scitex-ui`      | UI shell + components            | reviewer dashboard, future viewer wiring |
-| `scitex-dev`     | CLI scaffolds, validate-version  | dev tooling |
-
-Downstream consumer:
-
-| Package | Receives | For |
-|---------|----------|-----|
-| `scitex-live-paper` | accepted manuscript + claims + DAG | rendered interactive paper |
-
-## Status
-
-0.2.0 adds the contract-based path for the stages before review:
-`bundle validate|submit`, `admission evaluate|show`, `preprint create|show` and
-review ingestion from any source (`reviews ingest|list`). See
-[the design](docs/design/01_contract-submission-and-independent-review.md)
-and the CHANGELOG. The legacy `submit/review/decide` intake remains; `decide`
-refuses placeholder reviews.
-
-## License
-
-AGPL-3.0-only.
-
 ---
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/scitex-ai/scitex-dev/main/docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="64">
-  <br>
-  <sub>Part of <a href="https://scitex.ai">SciTeX</a> — open, AI-reviewed publishing for science.</sub>
+  <a href="https://scitex.ai" target="_blank"><img src="https://raw.githubusercontent.com/scitex-ai/scitex-dev/main/docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="40"/></a>
 </p>
-
-<!-- EOF -->
