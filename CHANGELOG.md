@@ -4,6 +4,23 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-07
+
+### Added
+
+- `open_review` (`from scitex_agentic_journal import open_review`): the
+  framework-free domain of ticket-based open review on a Live Paper (design
+  §12), moved out of the SciTeX Hub. It holds the concepts and every rule:
+  ticket types (question/concern/suggestion/reproduced), statuses
+  (open/addressed/resolved) as a state machine, who may submit, open, reply,
+  mark addressed and resolve, claim anchoring checked against the bundle's
+  `claims.json`, agent-vs-human attribution and opening/withdrawing a
+  submission. A host only provides screens and a `ReviewStore` (protocol);
+  `MemoryReviewStore` is a complete in-memory store (the `local` venue of
+  §12.6). No Django import. The host contract is versioned
+  (`CONTRACT_VERSION = "1.0"`, `check_contract()` at host startup) so the
+  hub and this package release independently.
+
 ## [0.3.0] — 2026-11-20
 
 ### Added
