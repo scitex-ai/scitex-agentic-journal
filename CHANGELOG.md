@@ -4,6 +4,8 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-07
+
 ### Added
 
 - `open_review` (`from scitex_agentic_journal import open_review`): the
@@ -18,6 +20,10 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
   §12.6). No Django import. The host contract is versioned
   (`CONTRACT_VERSION = "1.0"`, `check_contract()` at host startup) so the
   hub and this package release independently.
+
+## [0.3.0] — 2026-11-20
+
+### Added
 
 - `--executor sac` uses SAC 0.42.0's public sealed plain-command CLI, with
   a host allowlist for pre-staging wheel downloads and empty author-code
@@ -70,6 +76,10 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
     pinned). Symlinked evidence bundles are refused.
 
 ### Security
+
+- Pin the release promotion helper to `3015806d742fba23cae7f782b169fe0732756ab3`:
+  it validates the exact tagged commit, skips promotion when already on main,
+  and honors normal review/check requirements without administrative merges.
 
 - Outbound-network policy for fetches a submission can steer (D18): the
   repository host is resolved once, and any loopback, private, link-local,
