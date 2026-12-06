@@ -4,6 +4,8 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-11-20
+
 ### Added
 
 - `open_review` (`from scitex_agentic_journal import open_review`): the
@@ -70,6 +72,10 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
     pinned). Symlinked evidence bundles are refused.
 
 ### Security
+
+- Pin the release promotion helper to `3015806d742fba23cae7f782b169fe0732756ab3`:
+  it validates the exact tagged commit, skips promotion when already on main,
+  and honors normal review/check requirements without administrative merges.
 
 - Outbound-network policy for fetches a submission can steer (D18): the
   repository host is resolved once, and any loopback, private, link-local,
