@@ -10,7 +10,8 @@ See README.md for the dependency graph and roadmap.
 
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version as _pkg_version
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 
 try:
     __version__ = _pkg_version("scitex-agentic-journal")
@@ -24,12 +25,10 @@ except PackageNotFoundError:  # pragma: no cover - source-tree fallback
 # Re-exported at the package top so a hub-side resolver writes
 # ``from scitex_agentic_journal import resolve_badge_for_paper`` instead
 # of digging into the underscored submodule.
-from scitex_agentic_journal._re_review_badge import (
-    ReReviewBadge,
-    ReReviewStatus,
-    resolve_badge_for_paper,
-    verdict_to_status,
-)
+# Open review (design §12): the framework-free domain a host (the SciTeX Hub)
+# calls as ``from scitex_agentic_journal import open_review``; the host only
+# provides screens and an ``open_review.ReviewStore``.
+from scitex_agentic_journal import _open_review as open_review
 
 # B-path hub-app-publisher helpers — surfaced at the package top so the
 # user-published ``scitex_agentic_journal_hub_app`` wrapper writes
@@ -42,6 +41,12 @@ from scitex_agentic_journal._hub_app_publisher import (
     build_hub_resolver,
     derive_wrapper_manifest,
 )
+from scitex_agentic_journal._re_review_badge import (
+    ReReviewBadge,
+    ReReviewStatus,
+    resolve_badge_for_paper,
+    verdict_to_status,
+)
 
 __all__ = [
     "HUB_APP_MANIFEST",
@@ -52,6 +57,7 @@ __all__ = [
     "__version__",
     "build_hub_resolver",
     "derive_wrapper_manifest",
+    "open_review",
     "resolve_badge_for_paper",
     "verdict_to_status",
 ]
