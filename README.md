@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://scitex.ai">
-    <img src="https://raw.githubusercontent.com/scitex-ai/scitex-sdk/main/docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="400">
+    <img src="https://raw.githubusercontent.com/scitex-ai/.github/7dcc33cc93d44983710e5e3b19a73853766c2483/profile/assets/scitex-icon.png" alt="SciTeX" width="80">
   </a>
 </p>
 
