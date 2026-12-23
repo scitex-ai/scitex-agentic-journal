@@ -6,7 +6,9 @@ any host (hub, local records, a git host) applies the same rules.
 * submit / withdraw: the paper's owner.
 * see, open a ticket, reply: anyone the host lets view the paper (signed in).
 * mark addressed: the paper's authors (editors).
-* resolve / reopen: the ticket's author or the paper's authors.
+* resolve / reopen: the account that opened the ticket, or the paper's owner in
+  person. The authors cannot settle a finding about their own paper, and
+  neither can software that holds the owner's key.
 """
 
 from __future__ import annotations
@@ -16,6 +18,11 @@ from dataclasses import dataclass
 from ._errors import ReviewError, forbidden, invalid, not_found
 from ._records import IssueRecord, Viewer
 from ._vocab import ADDRESSED, STATUSES
+
+WHO_SETTLES = (
+    "only the account that opened the ticket, or the paper's owner in person, "
+    "may resolve or reopen it"
+)
 
 
 def require_viewer(viewer: Viewer) -> None:
@@ -33,9 +40,8 @@ def may_mark_addressed(viewer: Viewer) -> bool:
 
 
 def may_resolve_or_reopen(viewer: Viewer, ticket: IssueRecord) -> bool:
-    return viewer.can_edit or (
-        bool(viewer.username) and ticket.author == viewer.username
-    )
+    opened_it = bool(viewer.username) and ticket.author == viewer.username
+    return opened_it or (viewer.is_owner and viewer.is_person)
 
 
 def commit_marks_addressed(viewer: Viewer, ticket: IssueRecord) -> bool:
@@ -76,9 +82,11 @@ def transition(viewer: Viewer, ticket: IssueRecord, status: str) -> Transition:
     if status == "addressed":
         if not may_mark_addressed(viewer):
             raise forbidden("only the authors may mark addressed")
+        if ticket.closed and not may_resolve_or_reopen(viewer, ticket):
+            raise forbidden(WHO_SETTLES)  # it would open the ticket again
         return Transition(reopen=ticket.closed, add_labels=(ADDRESSED,))
     if not may_resolve_or_reopen(viewer, ticket):
-        raise forbidden("only the ticket's author or the authors may do this")
+        raise forbidden(WHO_SETTLES)
     if status == "resolved":
         return Transition(close=not ticket.closed)
     return Transition(reopen=ticket.closed, remove_labels=(ADDRESSED,))

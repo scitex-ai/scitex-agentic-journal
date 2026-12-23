@@ -4,6 +4,15 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- `open_review`: only the account that opened a review ticket, or the paper's owner in
+  person, may resolve or reopen it. The paper's authors could settle findings about
+  their own paper. They reply and mark a ticket addressed, as before; on a resolved
+  ticket that would open it again, so it is refused there. A host says with
+  `Viewer(is_person=True)` that somebody signed in themselves; without it nobody
+  counts as a person. Contract version 2.0.
+
 ### Added
 
 - `scitex-agentic-journal tickets`: a reviewer without network and the authors

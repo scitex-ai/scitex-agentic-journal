@@ -45,7 +45,7 @@ def apply(plan, hub, *, username: str) -> list:
     """Post every action; one line per post says what happened.
 
     ``username`` is the account of the key. It is checked for the whole plan
-    before the first post, because the Hub also lets authors close tickets.
+    before the first post, because a Hub with an older rule also lets authors close tickets.
     """
     for action in plan:
         _check_poster(action, username)

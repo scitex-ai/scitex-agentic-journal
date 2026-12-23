@@ -13,7 +13,7 @@ from __future__ import annotations
 from ._errors import ContractMismatch
 
 CONTRACT_NAME = "scitex-agentic-journal.open-review"
-CONTRACT_VERSION = "1.0"
+CONTRACT_VERSION = "2.0"
 
 
 def _parse(version: str) -> tuple[int, int]:
