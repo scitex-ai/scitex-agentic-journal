@@ -55,6 +55,7 @@ scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewe
 - Each key needs the scopes `hub:reviews:write`, `hub:review-replies:write` and `hub:users:read`.
 - Only the account that opened a ticket can post a verdict on it. `resolved` and `withdrawn` close it.
 - After two rounds without agreement the ticket says "Needs a person" and stays open.
+- A fatal or major finding that the authors refused to act on also stays open for a person, even if the reviewer accepts the reason: that judgement can differ from run to run.
 - Posting the same file again adds nothing.
 
 ## `skills` group (§1a)

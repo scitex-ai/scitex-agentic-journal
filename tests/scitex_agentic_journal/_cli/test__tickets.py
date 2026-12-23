@@ -203,6 +203,29 @@ def test_two_unsettled_rounds_ask_for_a_person_and_stay_open(opened):
     assert (ticket["status"], asks) == ("open", [False, True])
 
 
+REFUSED = {"id": "F1", "answer": "not changed", "text": "It is in Table 1."}
+
+
+def test_an_accepted_refusal_of_a_major_finding_stays_open_for_a_person(opened):
+    # Arrange
+    opened.post("post-answers", answers(REFUSED), "author")
+    # Act
+    opened.post("post-verdicts", verdicts(RESOLVED), "reviewer")
+    # Assert
+    ticket = opened.tickets()["F1"]
+    assert (ticket["status"], "Needs a person" in ticket["thread"][-1]["body"]) == ("open", True)
+
+
+def test_an_accepted_refusal_of_a_minor_finding_closes_the_ticket(desk):
+    # Arrange
+    desk.post("open-findings", {**REPORT, "findings": [finding("F1", severity="minor")]}, "reviewer")
+    desk.post("post-answers", answers(REFUSED), "author")
+    # Act
+    desk.post("post-verdicts", verdicts(RESOLVED), "reviewer")
+    # Assert
+    assert desk.tickets()["F1"]["status"] == "resolved"
+
+
 def test_new_findings_of_two_rounds_do_not_collide(opened):
     # Arrange
     opened.post("post-verdicts", verdicts(new=[finding("N1")]), "reviewer")

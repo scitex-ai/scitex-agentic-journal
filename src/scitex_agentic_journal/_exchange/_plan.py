@@ -166,8 +166,19 @@ def _count_unresolved(ticket: dict) -> int:
     )
 
 
+def _is_refused_and_serious(ticket: dict, round_: int) -> bool:
+    """The authors refused a fatal or major finding in this round."""
+    refused = f"**Answer, round {round_}: not changed**" in _first_lines(ticket)
+    return refused and any(f"[{s}] " in ticket["title"] for s in ("fatal", "major"))
+
+
 def plan_verdicts(verdicts: dict, tickets) -> list:
-    """Reply with each verdict; close what is resolved or withdrawn."""
+    """Reply with each verdict; close what is resolved or withdrawn.
+
+    Whether a reason for not changing something is good enough is a judgement
+    that can differ from run to run. So a serious finding that the authors
+    refused stays open for a person, even if the reviewer accepts the reason.
+    """
     known = tickets_by_finding(tickets)
     plan = []
     for row in verdicts["verdicts"]:
@@ -179,7 +190,9 @@ def plan_verdicts(verdicts: dict, tickets) -> list:
             for line in _first_lines(ticket)
             if line.startswith(f"**Verdict, round {verdicts['round']}:")
         ]
-        if posted and (not settled or ticket["status"] == "resolved"):
+        for_a_person = settled and _is_refused_and_serious(ticket, verdicts["round"])
+        close = settled and not for_a_person
+        if posted and (not close or ticket["status"] == "resolved"):
             continue
         if posted and posted[0] != first:
             raise ExchangeError(f"{row['id']}: this round already has another verdict")
@@ -193,6 +206,9 @@ def plan_verdicts(verdicts: dict, tickets) -> list:
                 _section("Evidence", _bullets(row.get("evidence"))),
                 _section("Still missing", row.get("still_missing")),
                 f"{NEEDS_A_PERSON} Two rounds did not settle this finding.\n" if last_round else "",
+                f"{NEEDS_A_PERSON} The authors did not change this, and the finding is serious.\n"
+                if for_a_person
+                else "",
             )
             if part
         )
@@ -202,7 +218,7 @@ def plan_verdicts(verdicts: dict, tickets) -> list:
                 finding=row["id"],
                 body="" if posted else body,
                 ticket=ticket["id"],
-                resolve=settled,
+                resolve=close,
                 must_be=ticket["author"]["username"],
             )
         )
