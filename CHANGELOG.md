@@ -4,6 +4,8 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-24
+
 ### Changed
 
 - `open_review`: only the account that opened a review ticket, or the paper's owner in
