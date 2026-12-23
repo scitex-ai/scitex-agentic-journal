@@ -31,11 +31,60 @@ def test_status_of_maps_closed_and_the_addressed_label():
 
 def test_marking_a_closed_ticket_addressed_reopens_it():
     # Arrange
-    closed = ticket(closed=True)
+    closed = ticket(closed=True, author="ed")
     # Act
     change = rv.transition(EDITOR, closed, "addressed")
     # Assert
     assert change == rv.Transition(reopen=True, add_labels=("Addressed",))
+
+
+def refused(viewer, seen, status):
+    """The HTTP status of the refusal, or ``None`` when it is allowed."""
+    try:
+        rv.transition(viewer, seen, status)
+    except rv.ReviewError as exc:
+        return exc.status
+    return None
+
+
+def test_the_authors_only_mark_addressed():
+    # Arrange
+    open_, closed = ticket(), ticket(closed=True)
+    asked = (
+        (open_, "addressed"),
+        (open_, "resolved"),
+        (closed, "open"),
+        (closed, "addressed"),
+    )
+    # Act
+    answers = [refused(EDITOR, seen, status) for seen, status in asked]
+    # Assert
+    assert answers == [None, 403, 403, 403]
+
+
+def test_the_owner_settles_in_person_but_not_with_a_key():
+    # Arrange
+    owner = dict(
+        username="o", authenticated=True, can_view=True, can_edit=True, is_owner=True
+    )
+    # Act
+    answers = [
+        refused(rv.Viewer(**owner, is_person=person), ticket(), "resolved")
+        for person in (True, False)
+    ]
+    # Assert
+    assert answers == [None, 403]
+
+
+def test_a_person_who_is_not_the_owner_settles_nothing():
+    # Arrange
+    editor = rv.Viewer(
+        "ed", authenticated=True, can_view=True, can_edit=True, is_person=True
+    )
+    # Act
+    answer = refused(editor, ticket(), "resolved")
+    # Assert
+    assert answer == 403
 
 
 def test_reopening_drops_the_addressed_label():

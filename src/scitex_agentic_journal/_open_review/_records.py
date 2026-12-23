@@ -21,6 +21,9 @@ class Viewer:
     can_view: bool = False
     can_edit: bool = False
     is_owner: bool = False
+    #: A person who signed in themselves; ``False`` for software with a key.
+    #: ``False`` unless the host says so.
+    is_person: bool = False
     ref: Any = field(default=None, compare=False, repr=False)
 
 
