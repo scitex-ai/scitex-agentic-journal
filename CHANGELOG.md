@@ -4,6 +4,30 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-24
+
+### Changed
+
+- `open_review`: only the account that opened a review ticket, or the paper's owner in
+  person, may resolve or reopen it. The paper's authors could settle findings about
+  their own paper. They reply and mark a ticket addressed, as before; on a resolved
+  ticket that would open it again, so it is refused there. A host says with
+  `Viewer(is_person=True)` that somebody signed in themselves; without it nobody
+  counts as a person. Contract version 2.0.
+
+### Added
+
+- `scitex-agentic-journal tickets`: a reviewer without network and the authors
+  of a paper discuss it in the Hub's review tickets, through files.
+  `open-findings` opens one ticket per finding of a report, `post-answers`
+  replies for the authors, `post-verdicts` replies for the reviewer and closes
+  what is settled, `prepare-round` writes the reviewer's next input and
+  `export` saves all tickets to a file. Every posting command shows its plan
+  first and posts it only with `--yes`; posting a file twice adds nothing. Only the account that opened a
+  ticket can post verdicts on it, and after two unsettled rounds the ticket
+  asks for a person. So does a finding that the authors refused, even if the
+  reviewer accepts their reason, when it is serious or came up with a correction.
+
 ## [0.4.0] — 2026-12-07
 
 ### Added

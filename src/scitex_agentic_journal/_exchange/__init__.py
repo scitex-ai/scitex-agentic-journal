@@ -1,0 +1,44 @@
+"""Exchange between a sealed reviewer and the review tickets of a paper.
+
+A reviewer without network writes files: a report (``paper-review/0.2``) and
+later verdicts (``paper-review-verdicts/0.1``). The authors write answers
+(``paper-review-answers/0.1``). This package turns those files into review
+tickets, replies and closed tickets on a SciTeX Hub, and back into files.
+
+``_plan`` decides what to post, as plain data; ``_hub`` talks to the Hub;
+``_apply`` carries a plan out. Posting the same file twice posts nothing new.
+"""
+
+from __future__ import annotations
+
+from ._apply import apply
+from ._documents import (
+    ANSWERS,
+    REPORT,
+    VERDICTS,
+    ExchangeError,
+    load_document,
+    new_findings,
+    next_review,
+)
+from ._hub import HubTickets, read_key
+from ._plan import Action, plan_answers, plan_findings, plan_verdicts
+
+__all__ = [
+    "ANSWERS",
+    "REPORT",
+    "VERDICTS",
+    "Action",
+    "ExchangeError",
+    "HubTickets",
+    "apply",
+    "load_document",
+    "new_findings",
+    "next_review",
+    "plan_answers",
+    "plan_findings",
+    "plan_verdicts",
+    "read_key",
+]
+
+# EOF

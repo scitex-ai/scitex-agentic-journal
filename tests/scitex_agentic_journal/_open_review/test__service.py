@@ -10,13 +10,19 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 CLAIMS = {"throughput": "Requests per second", "memory": "Peak memory"}
 
 
-def viewer(name, *, view=True, edit=False, owner=False):
+def viewer(name, *, view=True, edit=False, owner=False, person=True):
     return rv.Viewer(
-        username=name, authenticated=True, can_view=view, can_edit=edit, is_owner=owner
+        username=name,
+        authenticated=True,
+        can_view=view,
+        can_edit=edit,
+        is_owner=owner,
+        is_person=person,
     )
 
 
 OWNER = viewer("owner", edit=True, owner=True)
+AUTHOR = viewer("author", edit=True)
 MEMBER = viewer("member")
 STRANGER = viewer("stranger", view=False)
 ANONYMOUS = rv.Viewer()
@@ -221,8 +227,10 @@ def test_status_changes_follow_author_and_reviewer_rights(store):
         (MEMBER, "addressed"),  # a reviewer cannot mark addressed
         (OWNER, "addressed"),
         (STRANGER, "resolved"),  # cannot see the paper
-        (MEMBER, "resolved"),  # the ticket's author may resolve
-        (OWNER, "open"),
+        (AUTHOR, "resolved"),  # an author of the paper settles nothing
+        (MEMBER, "resolved"),  # who opened the ticket may resolve
+        (AUTHOR, "open"),
+        (OWNER, "open"),  # the owner in person
         (OWNER, "closed"),  # not a status
     ):
         try:
@@ -231,7 +239,7 @@ def test_status_changes_follow_author_and_reviewer_rights(store):
         except rv.ReviewError as exc:
             outcomes.append(exc.status)
     # Assert
-    assert outcomes == [403, "addressed", 404, "resolved", "open", 400]
+    assert outcomes == [403, "addressed", 404, 403, "resolved", 403, "open", 400]
 
 
 def test_another_reviewer_cannot_resolve_someone_elses_ticket(store):
