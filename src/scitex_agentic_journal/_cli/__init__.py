@@ -219,6 +219,13 @@ from scitex_agentic_journal._cli._contract import register_contract_commands
 register_contract_commands(main)
 
 
+# `tickets` group: review files of a sealed reviewer <-> review tickets on a
+# Hub. Lives in `_cli._tickets`.
+from scitex_agentic_journal._cli._tickets import register_tickets_commands
+
+register_tickets_commands(main)
+
+
 # `hub-manifest` subcommand (M4 path B — hub-app-publisher CLI).
 # Mirrors live-paper PR #45's `hub-manifest` verb verbatim so the
 # scitex-hub scaffolder can shell-out uniformly to both upstream

@@ -37,6 +37,26 @@ Today each subcommand raises a structured `click.ClickException`
 naming its tracking issue rather than no-op'ing. The error message
 tells the operator exactly which milestone unblocks the command.
 
+## `tickets` group: a reviewer and the authors discuss a paper
+
+The reviewer may be sealed (no network): it reads and writes files, and these
+commands carry them to the Hub's review tickets and back.
+
+```bash
+C="--hub https://hub.example --project owner/paper"
+scitex-agentic-journal tickets open-findings report.json   $C --key-file reviewer.key --dry-run
+scitex-agentic-journal tickets post-answers  answers.json  $C --key-file author.key
+scitex-agentic-journal tickets post-verdicts verdicts.json $C --key-file reviewer.key
+scitex-agentic-journal tickets prepare-round report.json verdicts.json previous-review.json
+scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewer.key
+```
+
+- Formats: `paper-review/0.2`, `paper-review-answers/0.1`, `paper-review-verdicts/0.1`.
+- Each key needs the scopes `hub:reviews:write`, `hub:review-replies:write` and `hub:users:read`.
+- Only the account that opened a ticket can post a verdict on it. `resolved` and `withdrawn` close it.
+- After two rounds without agreement the ticket says "Needs a person" and stays open.
+- Posting the same file again adds nothing.
+
 ## `skills` group (§1a)
 
 ```bash

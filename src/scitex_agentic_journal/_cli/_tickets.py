@@ -1,0 +1,181 @@
+"""`scitex-agentic-journal tickets`: review files to and from Hub tickets.
+
+The reviewer and the authors each use their own key. Every posting command
+shows its plan first and asks; ``--dry-run`` stops after the plan.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import click
+
+from scitex_agentic_journal import _exchange as ex
+
+
+def _connection(command):
+    for option in (
+        click.option("--hub", "hub_url", required=True, help="Address of the Hub."),
+        click.option("--project", required=True, help="Paper project, owner/slug."),
+        click.option(
+            "--key-file",
+            required=True,
+            type=click.Path(exists=True, dir_okay=False),
+            help="File with the API key; only you may be able to read it.",
+        ),
+    ):
+        command = option(command)
+    return command
+
+
+def _posting(command):
+    for option in (
+        click.option("--dry-run", is_flag=True, help="Show the plan and post nothing."),
+        click.option("--yes", "-y", "assume_yes", is_flag=True, help="Post without asking."),
+    ):
+        command = option(command)
+    return _connection(command)
+
+
+def _connect(hub_url: str, project: str, key_file: str) -> ex.HubTickets:
+    return ex.HubTickets(hub_url, project, ex.read_key(key_file))
+
+
+def _show(action) -> str:
+    if action.kind == "open":
+        return f"--- {action.finding}: open \"{action.title}\"\n{action.body}"
+    end = " and close the ticket" if action.resolve else ""
+    commit = f" (commit {action.commit})" if action.commit else ""
+    return f"--- {action.finding}: reply on {action.ticket}{commit}{end}\n{action.body}"
+
+
+def _run(hub, plan, *, dry_run: bool, assume_yes: bool) -> None:
+    for action in plan:
+        click.echo(_show(action))
+    click.echo(f"{len(plan)} to post")
+    if dry_run or not plan:
+        return
+    username = hub.username()
+    if not assume_yes:
+        click.confirm(f"Post as {username}?", abort=True)
+    for line in ex.apply(plan, hub, username=username):
+        click.echo(line)
+
+
+def register_tickets_commands(main_group: click.Group) -> None:
+    """Attach the ``tickets`` group to ``main_group``."""
+
+    @main_group.group(name="tickets")
+    def tickets() -> None:
+        """Turn a reviewer's files into review tickets on a Hub, and back."""
+
+    @tickets.command(name="open-findings")
+    @click.argument("report", type=click.Path(exists=True, dir_okay=False))
+    @click.option("--version", "version", default="", help="Commit of the paper that was read.")
+    @_posting
+    def open_findings(report, version, hub_url, project, key_file, dry_run, assume_yes):
+        """Open one ticket per finding of REPORT (key: the reviewer's).
+
+        Example:
+
+          $ scitex-agentic-journal tickets open-findings report.json --hub https://hub.example --project me/paper --key-file reviewer.key --dry-run
+        """
+        try:
+            data = ex.load_document(report, ex.REPORT)
+            hub = _connect(hub_url, project, key_file)
+            plan = ex.plan_findings(
+                data["findings"], hub.list(), paper=data.get("paper"), version=version
+            )
+            _run(hub, plan, dry_run=dry_run, assume_yes=assume_yes)
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+
+    @tickets.command(name="post-answers")
+    @click.argument("answers", type=click.Path(exists=True, dir_okay=False))
+    @_posting
+    def post_answers(answers, hub_url, project, key_file, dry_run, assume_yes):
+        """Reply with the authors' ANSWERS (key: the authors').
+
+        Example:
+
+          $ scitex-agentic-journal tickets post-answers answers.json --hub https://hub.example --project me/paper --key-file author.key --dry-run
+        """
+        try:
+            data = ex.load_document(answers, ex.ANSWERS)
+            hub = _connect(hub_url, project, key_file)
+            plan = ex.plan_answers(data, hub.list())
+            _run(hub, plan, dry_run=dry_run, assume_yes=assume_yes)
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+
+    @tickets.command(name="post-verdicts")
+    @click.argument("verdicts", type=click.Path(exists=True, dir_okay=False))
+    @click.option("--version", "version", default="", help="Commit of the paper that was read.")
+    @_posting
+    def post_verdicts(verdicts, version, hub_url, project, key_file, dry_run, assume_yes):
+        """Reply with the reviewer's VERDICTS and close what is settled.
+
+        New findings of the same file become new tickets. The key has to be
+        the one that opened the tickets.
+
+        Example:
+
+          $ scitex-agentic-journal tickets post-verdicts verdicts.json --hub https://hub.example --project me/paper --key-file reviewer.key --dry-run
+        """
+        try:
+            data = ex.load_document(verdicts, ex.VERDICTS)
+            hub = _connect(hub_url, project, key_file)
+            now = hub.list()
+            plan = ex.plan_verdicts(data, now) + ex.plan_findings(
+                ex.new_findings(data), now, paper=data.get("paper"), version=version
+            )
+            _run(hub, plan, dry_run=dry_run, assume_yes=assume_yes)
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+
+    @tickets.command(name="export")
+    @click.argument("out", type=click.Path(dir_okay=False))
+    @_connection
+    def export(out, hub_url, project, key_file):
+        """Write every ticket with its replies to OUT, to keep the history.
+
+        Example:
+
+          $ scitex-agentic-journal tickets export tickets.json --hub https://hub.example --project me/paper --key-file reviewer.key
+        """
+        try:
+            rows = _connect(hub_url, project, key_file).list()
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        rows.sort(key=lambda row: row["number"])
+        Path(out).write_text(
+            json.dumps({"project": project, "tickets": rows}, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        click.echo(f"{len(rows)} tickets written to {out}")
+
+    @tickets.command(name="prepare-round")
+    @click.argument("previous", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("verdicts", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("out", type=click.Path(dir_okay=False))
+    def prepare_round(previous, verdicts, out):
+        """Write the reviewer's next input to OUT: the findings still open.
+
+        Example:
+
+          $ scitex-agentic-journal tickets prepare-round report.json verdicts.json previous-review.json
+        """
+        try:
+            data = ex.next_review(
+                ex.load_document(previous, ex.REPORT), ex.load_document(verdicts, ex.VERDICTS)
+            )
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        Path(out).write_text(
+            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        click.echo(f"{len(data['findings'])} open findings written to {out}")
+
+
+# EOF

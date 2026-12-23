@@ -4,6 +4,18 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `scitex-agentic-journal tickets`: a reviewer without network and the authors
+  of a paper discuss it in the Hub's review tickets, through files.
+  `open-findings` opens one ticket per finding of a report, `post-answers`
+  replies for the authors, `post-verdicts` replies for the reviewer and closes
+  what is settled, `prepare-round` writes the reviewer's next input and
+  `export` saves all tickets to a file. Every posting command shows its plan
+  first; posting a file twice adds nothing. Only the account that opened a
+  ticket can post verdicts on it, and after two unsettled rounds the ticket
+  asks for a person.
+
 ## [0.4.0] — 2026-12-07
 
 ### Added
