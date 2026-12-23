@@ -1,7 +1,8 @@
 """`scitex-agentic-journal tickets`: review files to and from Hub tickets.
 
 The reviewer and the authors each use their own key. Every posting command
-shows its plan first and asks; ``--dry-run`` stops after the plan.
+shows its plan first and posts it only with ``--yes``; it never asks, so an
+agent cannot get stuck on it.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ def _connection(command):
 def _posting(command):
     for option in (
         click.option("--dry-run", is_flag=True, help="Show the plan and post nothing."),
-        click.option("--yes", "-y", "assume_yes", is_flag=True, help="Post without asking."),
+        click.option("--yes", "-y", "assume_yes", is_flag=True, help="Post the plan."),
     ):
         command = option(command)
     return _connection(command)
@@ -56,9 +57,9 @@ def _run(hub, plan, *, dry_run: bool, assume_yes: bool) -> None:
     click.echo(f"{len(plan)} to post")
     if dry_run or not plan:
         return
-    username = hub.username()
     if not assume_yes:
-        click.confirm(f"Post as {username}?", abort=True)
+        raise click.UsageError("Nothing was posted. Add --yes to post this plan.")
+    username = hub.username()
     for line in ex.apply(plan, hub, username=username):
         click.echo(line)
 
@@ -136,18 +137,27 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
     @tickets.command(name="export")
     @click.argument("out", type=click.Path(dir_okay=False))
+    @click.option("--dry-run", is_flag=True, help="Count the tickets and write nothing.")
+    @click.option("--yes", "-y", "assume_yes", is_flag=True, help="Replace OUT if it exists.")
     @_connection
-    def export(out, hub_url, project, key_file):
+    def export(out, hub_url, project, key_file, dry_run, assume_yes):
         """Write every ticket with its replies to OUT, to keep the history.
+
+        An existing file is replaced only with --yes.
 
         Example:
 
           $ scitex-agentic-journal tickets export tickets.json --hub https://hub.example --project me/paper --key-file reviewer.key
         """
+        if Path(out).exists() and not (assume_yes or dry_run):
+            raise click.UsageError(f"{out} exists. Add --yes to replace it.")
         try:
             rows = _connect(hub_url, project, key_file).list()
         except ex.ExchangeError as exc:
             raise click.ClickException(str(exc)) from exc
+        if dry_run:
+            click.echo(f"{len(rows)} tickets to write to {out}")
+            return
         rows.sort(key=lambda row: row["number"])
         Path(out).write_text(
             json.dumps({"project": project, "tickets": rows}, indent=2, ensure_ascii=False) + "\n",

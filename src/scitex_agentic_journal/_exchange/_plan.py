@@ -166,10 +166,15 @@ def _count_unresolved(ticket: dict) -> int:
     )
 
 
-def _is_refused_and_serious(ticket: dict, round_: int) -> bool:
-    """The authors refused a fatal or major finding in this round."""
-    refused = f"**Answer, round {round_}: not changed**" in _first_lines(ticket)
-    return refused and any(f"[{s}] " in ticket["title"] for s in ("fatal", "major"))
+def _refusal_for_a_person(finding_id: str, ticket: dict, round_: int) -> str:
+    """Why a person has to look at a refusal of this round ("" = nobody has to)."""
+    if f"**Answer, round {round_}: not changed**" not in _first_lines(ticket):
+        return ""
+    if finding_id.startswith("N"):
+        return "The authors did not change this, and a correction of theirs caused it."
+    if any(f"[{s}] " in ticket["title"] for s in ("fatal", "major")):
+        return "The authors did not change this, and the finding is serious."
+    return ""
 
 
 def plan_verdicts(verdicts: dict, tickets) -> list:
@@ -177,7 +182,9 @@ def plan_verdicts(verdicts: dict, tickets) -> list:
 
     Whether a reason for not changing something is good enough is a judgement
     that can differ from run to run. So a serious finding that the authors
-    refused stays open for a person, even if the reviewer accepts the reason.
+    refused stays open for a person, even if the reviewer accepts the reason. So
+    does a new finding (``N…``) that a correction caused, whatever its severity:
+    reviewers rate the severity of these differently from run to run.
     """
     known = tickets_by_finding(tickets)
     plan = []
@@ -190,8 +197,8 @@ def plan_verdicts(verdicts: dict, tickets) -> list:
             for line in _first_lines(ticket)
             if line.startswith(f"**Verdict, round {verdicts['round']}:")
         ]
-        for_a_person = settled and _is_refused_and_serious(ticket, verdicts["round"])
-        close = settled and not for_a_person
+        why = _refusal_for_a_person(row["id"], ticket, verdicts["round"]) if settled else ""
+        close = settled and not why
         if posted and (not close or ticket["status"] == "resolved"):
             continue
         if posted and posted[0] != first:
@@ -206,9 +213,7 @@ def plan_verdicts(verdicts: dict, tickets) -> list:
                 _section("Evidence", _bullets(row.get("evidence"))),
                 _section("Still missing", row.get("still_missing")),
                 f"{NEEDS_A_PERSON} Two rounds did not settle this finding.\n" if last_round else "",
-                f"{NEEDS_A_PERSON} The authors did not change this, and the finding is serious.\n"
-                if for_a_person
-                else "",
+                f"{NEEDS_A_PERSON} {why}\n" if why else "",
             )
             if part
         )

@@ -45,8 +45,8 @@ commands carry them to the Hub's review tickets and back.
 ```bash
 C="--hub https://hub.example --project owner/paper"
 scitex-agentic-journal tickets open-findings report.json   $C --key-file reviewer.key --dry-run
-scitex-agentic-journal tickets post-answers  answers.json  $C --key-file author.key
-scitex-agentic-journal tickets post-verdicts verdicts.json $C --key-file reviewer.key
+scitex-agentic-journal tickets post-answers  answers.json  $C --key-file author.key --yes
+scitex-agentic-journal tickets post-verdicts verdicts.json $C --key-file reviewer.key --yes
 scitex-agentic-journal tickets prepare-round report.json verdicts.json previous-review.json
 scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewer.key
 ```
@@ -55,7 +55,7 @@ scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewe
 - Each key needs the scopes `hub:reviews:write`, `hub:review-replies:write` and `hub:users:read`.
 - Only the account that opened a ticket can post a verdict on it. `resolved` and `withdrawn` close it.
 - After two rounds without agreement the ticket says "Needs a person" and stays open.
-- A fatal or major finding that the authors refused to act on also stays open for a person, even if the reviewer accepts the reason: that judgement can differ from run to run.
+- A fatal or major finding that the authors refused to act on also stays open for a person, even if the reviewer accepts the reason: that judgement can differ from run to run. The same holds for every new finding (`N…`) that a correction caused, whatever its severity.
 - Posting the same file again adds nothing.
 
 ## `skills` group (§1a)

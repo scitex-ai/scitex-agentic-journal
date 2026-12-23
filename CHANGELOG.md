@@ -12,10 +12,10 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
   replies for the authors, `post-verdicts` replies for the reviewer and closes
   what is settled, `prepare-round` writes the reviewer's next input and
   `export` saves all tickets to a file. Every posting command shows its plan
-  first; posting a file twice adds nothing. Only the account that opened a
+  first and posts it only with `--yes`; posting a file twice adds nothing. Only the account that opened a
   ticket can post verdicts on it, and after two unsettled rounds the ticket
-  asks for a person. So does a serious finding that the authors refused, even if
-  the reviewer accepts their reason.
+  asks for a person. So does a finding that the authors refused, even if the
+  reviewer accepts their reason, when it is serious or came up with a correction.
 
 ## [0.4.0] — 2026-12-07
 

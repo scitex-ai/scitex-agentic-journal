@@ -110,6 +110,15 @@ def test_a_dry_run_posts_nothing(desk):
     assert (result.exit_code, "2 to post" in result.output, desk.tickets()) == (0, True, before)
 
 
+def test_without_yes_the_plan_is_shown_and_nothing_is_posted(desk):
+    # Arrange
+    before = desk.tickets()
+    # Act
+    result = desk.run("open-findings", REPORT, "reviewer")
+    # Assert
+    assert (result.exit_code, "Add --yes" in result.output, desk.tickets()) == (2, True, before)
+
+
 def test_each_finding_becomes_a_ticket_on_its_claim_if_the_hub_knows_it(desk):
     # Arrange
     report = REPORT
@@ -226,6 +235,18 @@ def test_an_accepted_refusal_of_a_minor_finding_closes_the_ticket(desk):
     assert desk.tickets()["F1"]["status"] == "resolved"
 
 
+def test_an_accepted_refusal_of_a_new_minor_finding_stays_open_for_a_person(opened):
+    # Arrange
+    new = finding("N1", severity="minor", caused_by="F2")
+    opened.post("post-verdicts", verdicts(new=[new]), "reviewer")
+    opened.post("post-answers", answers({**REFUSED, "id": "N1.1"}, number=2), "author")
+    # Act
+    opened.post("post-verdicts", verdicts({**RESOLVED, "id": "N1.1"}, number=2), "reviewer")
+    # Assert
+    ticket = opened.tickets()["N1.1"]
+    assert (ticket["status"], "Needs a person" in ticket["thread"][-1]["body"]) == ("open", True)
+
+
 def test_new_findings_of_two_rounds_do_not_collide(opened):
     # Arrange
     opened.post("post-verdicts", verdicts(new=[finding("N1")]), "reviewer")
@@ -280,6 +301,25 @@ def test_a_key_file_that_others_can_read_is_refused(desk):
     result = desk.run("open-findings", REPORT, "reviewer", "--dry-run", mode=open_to_all)
     # Assert
     assert (result.exit_code, "chmod 600" in result.output) == (1, True)
+
+
+def test_the_export_does_not_replace_a_file_unasked(opened):
+    # Arrange
+    out = opened.folder / "tickets.json"
+    out.write_text("earlier round")
+    # Act
+    result = opened.run("export", out, "reviewer")
+    # Assert
+    assert (result.exit_code, out.read_text()) == (2, "earlier round")
+
+
+def test_a_dry_run_of_the_export_writes_nothing(opened):
+    # Arrange
+    out = opened.folder / "tickets.json"
+    # Act
+    result = opened.run("export", out, "reviewer", "--dry-run")
+    # Assert
+    assert ("2 tickets to write" in result.output, out.exists()) == (True, False)
 
 
 def test_the_export_holds_every_ticket_with_its_replies(opened):
