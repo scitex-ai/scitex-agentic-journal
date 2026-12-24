@@ -64,7 +64,10 @@ def register_submit_command(main_group: click.Group) -> None:
             # `GateFailure.__str__` already produces the canonical
             # `GATE-1 FAIL [<check>]: <reason> -- <detail>` line.
             raise click.ClickException(str(f.wrapped)) from f
-        persisted = persist_verdict(verdict)
+        try:
+            persisted = persist_verdict(verdict)
+        except SubmissionLoadError as e:
+            raise click.ClickException(str(e)) from e
         click.echo(f"GATE-1 PASS submission_id={persisted.submission_id}")
 
 

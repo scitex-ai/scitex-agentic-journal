@@ -13,14 +13,18 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from scitex_agentic_journal._gate1 import (
     ClewVerification,
     OrcidRecord,
 )
+from scitex_agentic_journal._records import tree_sha256
 from scitex_agentic_journal._submit import (
     Gate1Verdict,
     PersistedSubmission,
     Submission,
+    SubmissionLoadError,
     persist_verdict,
 )
 from scitex_agentic_journal._submit._persist import GATE1_RECORD_FILENAME
@@ -29,6 +33,7 @@ _FIXED_TIME = datetime(2026, 6, 13, 12, 0, 0, tzinfo=timezone.utc)
 
 
 def _make_verdict(bundle_dir: Path) -> Gate1Verdict:
+    bundle_dir.mkdir(exist_ok=True)
     submission = Submission(
         bundle_dir=bundle_dir,
         orcid_id="0000-0002-1825-0097",
@@ -151,3 +156,30 @@ def test_persist_verdict_persisted_json_carries_minted_at_utc(tmp_path: Path) ->
     payload = json.loads(persisted.record_path.read_text(encoding="utf-8"))
     # Assert
     assert payload["minted_at_utc"] == _FIXED_TIME.isoformat()
+
+
+def test_persist_verdict_records_the_hash_of_the_submitted_files(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    verdict = _make_verdict(tmp_path / "bundle")
+    (tmp_path / "bundle" / "paper.tex").write_text("The paper.")
+    # Act
+    persisted = persist_verdict(verdict, home=tmp_path / "home", now=_FIXED_TIME)
+    # Assert
+    assert json.loads(persisted.record_path.read_text())["assets_sha256"] == (
+        tree_sha256(tmp_path / "bundle")
+    )
+
+
+def test_persist_verdict_refuses_a_link_out_of_the_paper_folder(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    verdict = _make_verdict(tmp_path / "bundle")
+    (tmp_path / "bundle" / "data").symlink_to(tmp_path)
+    # Act
+    ctx = pytest.raises(SubmissionLoadError, match="link to something outside")
+    # Assert
+    with ctx:
+        persist_verdict(verdict, home=tmp_path / "home", now=_FIXED_TIME)

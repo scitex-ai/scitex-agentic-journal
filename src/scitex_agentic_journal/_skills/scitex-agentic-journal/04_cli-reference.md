@@ -20,22 +20,21 @@ scitex-agentic-journal --help-recursive   # every subcommand's help
 scitex-agentic-journal --json <subcmd>    # machine-readable output
 ```
 
-Configuration is read from `$SCITEX_AGENTIC_JOURNAL_CONFIG`, then
-`./config.yaml`, then `~/.scitex/agentic-journal/config.yaml` — see
-[20_env-vars.md](#) (post-MVP) for the full env-var inventory.
+Settings are environment variables: [20_env-vars.md](20_env-vars.md).
 
-## Pipeline subcommands (stubs until M1+)
+## Pipeline subcommands
 
 ```bash
-scitex-agentic-journal submit  ./paper/    # Gate-1 orchestrator (#5)
-scitex-agentic-journal review  <bundle>    # Reviewer agent (#6, M2)
-scitex-agentic-journal decide  <record>    # Decision engine (#7, M3)
-scitex-agentic-journal publish <bundle> --dry-run / --yes
+scitex-agentic-journal submit  ./paper/        # Gate-1 checks; prints the submission id
+scitex-agentic-journal review  SUBMISSION_ID   # write a review record
+scitex-agentic-journal decide  SUBMISSION_ID   # apply the editorial rules
+scitex-agentic-journal publish SUBMISSION_ID --dry-run   # or --yes
 ```
 
-Today each subcommand raises a structured `click.ClickException`
-naming its tracking issue rather than no-op'ing. The error message
-tells the operator exactly which milestone unblocks the command.
+`review` has only a placeholder adapter, and `decide` refuses its records:
+[13_review-and-decision.md](13_review-and-decision.md). New submissions should
+use `bundle`, `admission`, `preprint` and `reviews`:
+[17_contract-submission.md](17_contract-submission.md).
 
 ## `tickets` group: a reviewer and the authors discuss a paper
 
@@ -65,6 +64,7 @@ scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewe
 - After two rounds without agreement the ticket says "Needs a person" and stays open.
 - A fatal or major finding that the authors refused to act on also stays open for a person, even if the reviewer accepts the reason: that judgement can differ from run to run. The same holds for every new finding (`N…`) that a correction caused, whatever its severity.
 - Posting the same file again adds nothing.
+- When the Hub answers 429 (too many requests), a command waits as long as the Hub asks and tries again, up to four times. If the Hub asks for more than 2 minutes, the command stops and says when to try again; then run it again.
 
 ## `skills` group (§1a)
 
@@ -87,13 +87,13 @@ identically from a checkout (`pip install -e .`) and from a wheel.
 ## `mcp` group
 
 ```bash
-scitex-agentic-journal mcp list-tools            # report the currently empty implemented-tool list
+scitex-agentic-journal mcp list-tools            # the tools that are served
 scitex-agentic-journal mcp list-tools --json
 ```
 
-The CLI returns `{"tools": []}` without requiring FastMCP. The separate
-Python catalogue contains proposed operations, and the prototype server
-registers only `NotImplementedError` handlers. There is no MCP launch CLI.
+The list needs the `[mcp]` extra and holds `aj_get_submission`, which reads one
+submission of the local archive. Planned tools are not listed. There is no MCP
+launch CLI.
 See [31_mcp-and-agents.md](31_mcp-and-agents.md).
 
 ## Python API discovery
@@ -105,9 +105,9 @@ scitex-agentic-journal list-python-apis    # enumerates the public Python API
 ## Shell completion
 
 ```bash
-scitex-agentic-journal install-shell-completion bash --dry-run
-scitex-agentic-journal install-shell-completion zsh --yes
-scitex-agentic-journal print-shell-completion fish
+scitex-agentic-journal install-shell-completion --shell bash --dry-run
+scitex-agentic-journal install-shell-completion --shell zsh --yes
+scitex-agentic-journal print-shell-completion --shell fish
 ```
 
 These wire through `scitex_dev._cli._completion.attach_shell_completion`

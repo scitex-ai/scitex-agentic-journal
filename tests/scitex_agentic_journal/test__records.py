@@ -8,7 +8,10 @@ from scitex_agentic_journal._records import (
     RecordError,
     canonical_json,
     read_record,
+    sha256_hex,
     submission_dir,
+    submission_sha256,
+    tree_sha256,
     write_record,
 )
 
@@ -32,3 +35,63 @@ def test_written_record_round_trips(tmp_path):
     loaded = read_record(path)
     # Assert
     assert canonical_json(loaded) == canonical_json({"a": [1, 2], "b": 1})
+
+
+def test_a_link_out_of_the_folder_is_refused(tmp_path):
+    # Arrange
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "paper").mkdir()
+    (tmp_path / "paper" / "data").symlink_to(tmp_path / "outside")
+    # Act
+    call = lambda: tree_sha256(tmp_path / "paper")
+    # Assert
+    with pytest.raises(RecordError, match="link to something outside"):
+        call()
+
+
+def test_a_link_inside_the_folder_counts_by_where_it_points(tmp_path):
+    # Arrange
+    for name in ("a", "b"):
+        (tmp_path / name).write_text("same")
+    (tmp_path / "link").symlink_to("a")
+    before = tree_sha256(tmp_path)
+    (tmp_path / "link").unlink()
+    (tmp_path / "link").symlink_to("b")
+    # Act
+    after = tree_sha256(tmp_path)
+    # Assert
+    assert after != before
+
+
+def test_a_renamed_file_changes_the_hash_of_the_folder(tmp_path):
+    # Arrange
+    (tmp_path / "a").write_text("same")
+    before = tree_sha256(tmp_path)
+    (tmp_path / "a").rename(tmp_path / "b")
+    # Act
+    after = tree_sha256(tmp_path)
+    # Assert
+    assert after != before
+
+
+def test_the_hash_of_a_folder_is_that_of_earlier_uploads(tmp_path):
+    # Arrange
+    (tmp_path / "a").write_bytes(b"xyz")
+    # Act
+    digest = tree_sha256(tmp_path)
+    # Assert
+    assert digest == sha256_hex(
+        (1).to_bytes(8, "big") + b"a" + (3).to_bytes(8, "big") + b"xyz"
+    )
+
+
+def test_a_clew_project_outside_the_paper_folder_counts_too(tmp_path):
+    # Arrange
+    for name in ("paper", "project"):
+        (tmp_path / name).mkdir()
+    before = submission_sha256(tmp_path / "paper", tmp_path / "project")
+    (tmp_path / "project" / "claims.json").write_text("{}")
+    # Act
+    after = submission_sha256(tmp_path / "paper", tmp_path / "project")
+    # Assert
+    assert after != before

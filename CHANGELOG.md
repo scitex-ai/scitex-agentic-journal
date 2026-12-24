@@ -2,7 +2,40 @@
 
 All notable changes to `scitex-agentic-journal` are documented in this file.
 
-## [Unreleased]
+## [0.7.0] — 2026-12-25
+
+### Added
+
+- MCP tool `aj_get_submission` and Python function `get_submission`: read the summary of
+  one submission in the local archive, as the web detail view does. The server's operator
+  chooses the archive; a client gives only the id. Needs `fastmcp>=2.14.0`.
+
+### Changed
+
+- Decisions made with earlier versions do not name what they were made on and cannot be
+  published. Run `scitex-agentic-journal decide SUBMISSION_ID` again.
+- A paper folder with a link to something outside it is refused by `submit` and `decide`:
+  what such a link shows can change unnoticed. Put the file itself into the folder.
+- `mint_for_submission` takes the time from the decision record. Its parameters
+  `decision_record` and `now` are gone; leave them out. A decision without a valid time is
+  refused, where the current time was used before.
+- `mcp list-tools` lists what the server really offers. The server no longer registers the
+  fourteen planned tools, which only raised `NotImplementedError`.
+
+### Fixed
+
+- `publish` accepted a submission whose review was replaced after `accept`. A decision now
+  names by hash the submission's files, the review and the gate record it was made on, and
+  `publish` refuses when one of them differs or is missing, or when the decision record
+  itself was edited. Nothing skips this check.
+- `mint_for_submission` gave a persistent id to a submission that nobody had accepted, or
+  whose files changed after `accept`. It now refuses what `publish` refuses, with a
+  `MintLoadError` that says what to run.
+- `tickets` commands stopped when the Hub answered 429 (too many requests). They now wait
+  as long as the Hub asks and try again. If that is more than 2 minutes, they stop and
+  say when to try again.
+- `decide` writes a decision only for a submission with a gate record, and only while its
+  files are those that were submitted.
 
 ## [0.6.1] — 2026-12-24
 

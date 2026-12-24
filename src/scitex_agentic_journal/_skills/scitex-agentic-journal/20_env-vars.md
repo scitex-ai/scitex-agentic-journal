@@ -17,9 +17,10 @@ human-readable counterpart.
 
 | Variable | Read by | Default | Purpose |
 |---|---|---|---|
-| `SCITEX_AGENTIC_JOURNAL_CONFIG` | `scitex-agentic-journal` CLI help epilog (issue #5 will wire actual config loading) | `./config.yaml` → `~/.scitex/agentic-journal/config.yaml` | Path to an alternate YAML config so a single repo checkout can be re-run against different submission configurations. |
+| `SCITEX_AGENTIC_JOURNAL_HOME` | every command that stores or reads a submission | `~/.scitex/agentic-journal` | Folder of submissions, reviews, decisions and published bundles. |
 | `SCITEX_AGENTIC_JOURNAL_SKILLS_DEST` | `scitex-agentic-journal skills install` | `~/.claude/skills/scitex-agentic-journal/` | Default destination for `skills install` when no `--dest` is given. Convenient for CI / dotfile bootstrap. |
-| `SCITEX_AGENTIC_JOURNAL_CLEW_BIN` | `verify_clew_dag(clew_bin=...)` (M1.3 / issue #4) | resolved via `shutil.which("clew")` | Absolute path to the `clew` binary if it is not on PATH (e.g. virtualenv, sandbox installs). |
+| `SCITEX_AJ_ZENODO_SANDBOX_TOKEN` | minting with the `zenodo-sandbox` backend | unset | Zenodo sandbox access token. |
+| `SCITEX_AJ_ZENODO_TOKEN` | minting with the `zenodo` backend | unset | Zenodo access token; mints real, permanent DOIs. |
 | `SCITEX_AGENTIC_JOURNAL_SANDBOX_IMAGE` | `admission evaluate --executor apptainer` | unset | Approved image for isolated execution. |
 | `SCITEX_AGENTIC_JOURNAL_SANDBOX_IMAGE_SHA256` | `admission evaluate` | unset | Refuse execution if the image digest differs. |
 | `SCITEX_AGENTIC_JOURNAL_SANDBOX_PYTHON` | `admission evaluate` | `python3` | Python executable inside the image; must support `venv` and `ensurepip`. |
@@ -39,6 +40,12 @@ the tests under `tests/`.
 | `SCITEX_RUN_CLEW_STORE_TESTS=1` | `test__clew_dag.py`, `test__orchestrate.py`, `test__submit.py` | Enables the full-pass tests that register + verify against a live provisioned PostgreSQL clew store. Skipped by default. Where set, the unprovisioned-premise test (`test_real_clew_binary_store_failure_names_provisioning`, lead decision (a)) skips instead — its premise cannot occur there. |
 | `SCITEX_RUN_SAC_TESTS=1` | `test__sac.py` | Enables real filtered-network, cgroup-limit and genuine-fixture reproduction checks. Requires the sandbox image path/digest and SAC binary variables above; author code always runs in SAC. |
 
+## Not read by the package
+
+`SCITEX_AGENTIC_JOURNAL_CONFIG` and `SCITEX_AGENTIC_JOURNAL_CLEW_BIN` appear in
+`.env.example`, help or error texts, but no code reads them. Put `clew` on PATH,
+or pass `clew_bin=` to `verify_clew_dag()`.
+
 ## Audit-rule provenance
 
 The PS-129 rule (`readme-banned-trademark-symbol` — really the env-var
@@ -52,7 +59,7 @@ single-source-of-truth.
 
 ```bash
 # One-off shell export
-export SCITEX_AGENTIC_JOURNAL_CONFIG=/abs/path/to/config.yaml
+export SCITEX_AGENTIC_JOURNAL_HOME=/abs/path/to/journal
 
 # Or copy + edit the bundled template
 cp .env.example .env

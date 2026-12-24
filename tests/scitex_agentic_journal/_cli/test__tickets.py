@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import time
 
 import pytest
 from click.testing import CliRunner
@@ -279,6 +281,66 @@ def test_a_restarting_hub_is_asked_again_with_the_same_key(desk):
         1,
         ["F9"],
     )
+
+
+def test_a_hub_with_too_many_requests_is_asked_again_with_the_same_key(desk):
+    # Arrange
+    from scitex_agentic_journal._exchange import HubTickets
+
+    tickets = HubTickets(desk.address, PROJECT, "key-reviewer", waits=(0, 0))
+    desk.hub.limited = 2
+    # Act
+    tickets.open(title="t (F9)", body="b")
+    # Assert
+    assert (len(desk.hub.keys_seen), len(set(desk.hub.keys_seen)), list(desk.tickets())) == (
+        3,
+        1,
+        ["F9"],
+    )
+
+
+def test_the_wait_that_the_hub_asks_for_is_kept(desk):
+    # Arrange
+    from scitex_agentic_journal._exchange import HubTickets
+
+    tickets = HubTickets(desk.address, PROJECT, "key-reviewer", waits=(0,))
+    desk.hub.limited, desk.hub.retry_after = 1, "1"
+    start = time.monotonic()
+    # Act
+    tickets.list()
+    # Assert
+    assert time.monotonic() - start >= 1
+
+
+@pytest.mark.parametrize(
+    "asked, said", [("3600", "try again in 3600 s"), ("soon", "try again later")]
+)
+def test_a_hub_that_stays_closed_is_reported_with_its_time(desk, asked, said):
+    # Arrange
+    from scitex_agentic_journal._exchange import HubTickets
+    from scitex_agentic_journal._exchange._hub import HubRefusal
+
+    tickets = HubTickets(desk.address, PROJECT, "key-reviewer", waits=(0,))
+    desk.hub.limited, desk.hub.retry_after = 9, asked
+    # Act
+    ctx = pytest.raises(HubRefusal, match=said)
+    # Assert
+    with ctx:
+        tickets.list()
+
+
+def test_a_wait_longer_than_the_limit_is_not_tried_again(desk):
+    # Arrange
+    from scitex_agentic_journal._exchange import HubTickets
+    from scitex_agentic_journal._exchange._hub import HubRefusal
+
+    tickets = HubTickets(desk.address, PROJECT, "key-reviewer", waits=(0, 0))
+    desk.hub.limited, desk.hub.retry_after = 9, "3600"
+    # Act
+    with contextlib.suppress(HubRefusal):
+        tickets.list()
+    # Assert
+    assert len(desk.hub.keys_seen) == 1
 
 
 def test_a_list_longer_than_one_page_is_read_to_the_end(desk):

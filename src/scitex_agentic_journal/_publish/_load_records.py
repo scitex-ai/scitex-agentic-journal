@@ -12,7 +12,9 @@ stages under ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/``:
 * ``decision.json`` — written by ``scitex-agentic-journal decide``
   (M3 — issue #7, lands in a sibling PR). Its top-level
   ``content_hash`` is the ``decision_record_id`` and its ``verdict``
-  must be ``"accept"``. M5 refuses to publish anything else.
+  must be ``"accept"``. M5 refuses to publish anything else, and refuses
+  when the submission files, the review or the gate record are not those
+  the decision was made on (``_accepted.py``).
 * ``persistent_id.json`` — written by ``scitex-agentic-journal``
   (M4 — issue #8, lands in a sibling PR). Carries the minted
   ``persistent_id`` and the minter ``backend``.
@@ -33,6 +35,11 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+from scitex_agentic_journal._publish._accepted import (
+    NotAcceptedError,
+    accepted_decision,
+)
 
 
 class PublishLoadError(Exception):
@@ -120,8 +127,9 @@ def load_submission_records(
     Raises
     ------
     PublishLoadError
-        Whenever a required record is absent, malformed, or the
-        decision verdict is not ``"accept"``.
+        Whenever a required record is absent, malformed, the decision
+        verdict is not ``"accept"``, or the decision was made on other
+        files or records than there are now.
     """
     root = home if home is not None else _submission_home()
     submission_dir = root / "submissions" / submission_id
@@ -172,42 +180,11 @@ def load_submission_records(
             "'content_hash' — re-run `scitex-agentic-journal review`."
         )
 
-    # ----- decision.json (decision_record_id + verdict gate) ----------------
-    decision_path = submission_dir / "decision.json"
-    decision = _read_json(
-        decision_path,
-        missing_msg=(
-            f"submission {submission_id} is missing its decision.json "
-            f"({decision_path}) — run `scitex-agentic-journal decide` first."
-        ),
-        role="decision.json",
-    )
-    decision_record_id = decision.get("content_hash")
-    if not isinstance(decision_record_id, str) or not decision_record_id:
-        raise PublishLoadError(
-            f"decision.json at {decision_path} is missing its "
-            "top-level 'content_hash' — re-run "
-            "`scitex-agentic-journal decide`."
-        )
-    # The M3 persister puts ``verdict`` inside the ``record`` block (it
-    # is a typed-record field, not envelope metadata). Read it there
-    # first; fall back to the top level so older synthetic records
-    # (and the M5 mocks built before M3 landed in develop) keep
-    # loading. Either location wins; both is illegal only if they
-    # disagree, in which case we trust the nested record because that
-    # is what the persister actually writes today.
-    record_block = decision.get("record") if isinstance(decision.get("record"), dict) else None
-    verdict = None
-    if record_block is not None:
-        verdict = record_block.get("verdict")
-    if verdict is None:
-        verdict = decision.get("verdict")
-    if verdict != "accept":
-        raise PublishLoadError(
-            f"submission {submission_id} cannot be published: "
-            f"decision verdict is {verdict!r}, not 'accept'. Only "
-            "accepted submissions hand off to scitex-live-paper."
-        )
+    # ----- decision.json (it must accept what is there now) -----------------
+    try:
+        decision = accepted_decision(submission_id, submission_dir)
+    except NotAcceptedError as e:
+        raise PublishLoadError(f"cannot be published: {e}") from e
 
     # ----- persistent_id.json (minted id from M4) ---------------------------
     persistent_id_path = submission_dir / "persistent_id.json"
@@ -220,7 +197,7 @@ def load_submission_records(
         ),
         role="persistent_id.json",
     )
-    # Same pattern as ``decision.json`` above: the M4 persister wraps
+    # Same pattern as ``decision.json``: the M4 persister wraps
     # the typed record under a ``record:`` block so ``persistent_id``
     # is nested. Read there first, top-level fall back for the M5
     # pre-M4 synthetic mocks.
@@ -240,7 +217,7 @@ def load_submission_records(
         submission_id=submission_id,
         manuscript_dir=manuscript_dir,
         review_record_id=review_record_id,
-        decision_record_id=decision_record_id,
+        decision_record_id=decision.record_id,
         persistent_id=persistent_id,
     )
 

@@ -136,7 +136,7 @@ from scitex_agentic_journal._mcp import (
 ```
 
 These exports expose passive catalogue, scope and audit primitives.
-`tool_catalogue()` returns proposed tool metadata; the CLI
-`scitex-agentic-journal mcp list-tools --json` independently returns an empty
-list. The optional `build_fastmcp_server()` registers only handlers that raise
-`NotImplementedError`. See [31_mcp-and-agents.md](31_mcp-and-agents.md).
+`tool_catalogue()` returns planned tool metadata. One tool is served,
+`aj_get_submission` (Python: `get_submission(submission_id, home=None)`);
+`build_fastmcp_server()` registers it and
+`scitex-agentic-journal mcp list-tools --json` prints its schema. See [31_mcp-and-agents.md](31_mcp-and-agents.md).

@@ -5,7 +5,7 @@ description: |
 tags: [scitex-agentic-journal-overview]
 ---
 
-# 01 · Overview
+# Overview
 
 `scitex-agentic-journal` is the **journal substrate** of SciTeX: a publication venue where AI agents — not volunteer reviewers — perform peer review, reproducibility re-run, claim verification, novelty triangulation, methodology critique, and editorial decision.
 
@@ -26,7 +26,7 @@ The MVP collapses the long pipeline into the smallest end-to-end useful loop:
 1. **submit** — accept a manuscript bundle through the configured CLI/API, persist with provenance. MCP execution is unimplemented.
 2. **agent review** — run a single reviewer agent against the bundle, persist its report.
 3. **decision** — apply rule-based editorial logic over the review record → `accept | revise | reject`.
-4. **publish** — emit a Live Paper bundle (accepted) or a revision packet (revise), stamp a persistent ID.
+4. **publish** — write a Live Paper bundle for an accepted submission, with its persistent ID.
 
 ## Full pipeline (design target)
 
@@ -34,7 +34,7 @@ The MVP collapses the long pipeline into the smallest end-to-end useful loop:
    submit (manuscript + project repo + Clew DAG)
       |
       v
-   gate 1: ORCID + code repo + DAG completeness check     [03_gate1-checks.md]
+   gate 1: ORCID + code repo + DAG completeness check     [12_gate1-checks.md]
       |
       v
    gate 2: AI review (Spartan / Qwen-class reviewer agents)
@@ -43,7 +43,7 @@ The MVP collapses the long pipeline into the smallest end-to-end useful loop:
       |     - methodology critique
       |
       v
-   gate 3: editorial decision (accept / revise / reject)  [04_review-and-decision.md]
+   gate 3: editorial decision (accept / revise / reject)  [13_review-and-decision.md]
       |
       v
    gate 4: persistent ID
@@ -51,13 +51,14 @@ The MVP collapses the long pipeline into the smallest end-to-end useful loop:
       |        sandbox-DOI for dev)
       |
       v
-   publish -> Live Paper (`scitex-live-paper`)            [05_publish-handoff.md]
+   publish -> Live Paper (`scitex-live-paper`)            [14_publish-handoff.md]
 ```
 
 ## Implemented modules and boundaries
 
-`_submit` runs structural intake. `_review` contains local-deterministic and
-configured Qwen adapters; `_decide` evaluates versioned rules. `_publish`
+`_submit` runs structural intake. `_review` contains a
+local-deterministic placeholder and a Qwen stub that raises
+`NotImplementedError`; `_decide` evaluates versioned rules. `_publish`
 contains identifier backends and the LivePaper handoff. Their existence does
 not prove a configured provider has executed or a DOI has been registered.
 

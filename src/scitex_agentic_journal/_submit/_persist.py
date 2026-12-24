@@ -18,7 +18,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from scitex_agentic_journal._records import RecordError, submission_sha256
 from scitex_agentic_journal._submit._ids import validate_submission_id
+from scitex_agentic_journal._submit._loader import SubmissionLoadError
 from scitex_agentic_journal._submit._orchestrate import Gate1Verdict
 
 GATE1_RECORD_FILENAME = "gate1.json"
@@ -143,14 +145,29 @@ def persist_verdict(
         Optional validated ID supplied by the locked web upload wrapper. CLI
         callers normally omit it and retain date-based minting behavior.
     assets_sha256 :
-        Optional checksum of the durable uploaded snapshot. Web retries verify
-        this checksum before returning an existing record unchanged.
+        Checksum of the submitted files; computed here when the caller has
+        none. Web retries verify it before returning an existing record
+        unchanged; ``decide`` refuses when the files no longer match it.
 
     Returns
     -------
     PersistedSubmission
         Submission id + paths to the written record.
+
+    Raises
+    ------
+    SubmissionLoadError
+        The files cannot be hashed: the folder is missing or holds a link to
+        something outside it. Nothing is written then.
     """
+    if assets_sha256 is None:
+        submission = verdict.submission
+        try:
+            assets_sha256 = submission_sha256(
+                submission.bundle_dir, submission.clew_project_dir
+            )
+        except (RecordError, OSError) as e:
+            raise SubmissionLoadError(str(e)) from e
     root = home if home is not None else _submission_home()
     submission_id = validate_submission_id(
         submission_id or _mint_submission_id(now=now, key=key)
@@ -164,11 +181,10 @@ def persist_verdict(
         "verdict": "pass",
         "minted_at_utc": (now or datetime.now(timezone.utc)).isoformat(),
         **_verdict_to_jsonable(verdict),
+        "assets_sha256": assets_sha256,
     }
     if key is not None:
         payload["bundle_sha256"] = key
-    if assets_sha256 is not None:
-        payload["assets_sha256"] = assets_sha256
     _write_json_atomic(record_path, payload)
     return PersistedSubmission(
         submission_id=submission_id,

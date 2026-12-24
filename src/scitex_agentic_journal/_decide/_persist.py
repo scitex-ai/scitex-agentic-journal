@@ -7,6 +7,8 @@ submission → review → decision. The next gate (#8 / persistent-ID
 minting) can load all three from one place.
 
 * drops ``decision.json`` into ``submissions/<id>/``.
+* names what the decision was made on (``made_on``, see ``_binding``), so
+  ``publish`` can refuse when any of it changed.
 * derives ``content_hash`` from the canonicalised record JSON so any
   downstream mutation is detectable.
 * records ``written_at_utc`` for chronology.
@@ -21,6 +23,16 @@ from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from scitex_agentic_journal._decide._binding import (
+    BindingError,
+    check_submitted,
+    made_on,
+)
+from scitex_agentic_journal._decide._engine import _review_content_hash
+from scitex_agentic_journal._decide._load_review import (
+    DecisionLoadError,
+    load_review_record,
+)
 from scitex_agentic_journal._decide._types import DecisionRecord
 
 DECISION_RECORD_FILENAME = "decision.json"
@@ -77,10 +89,10 @@ def _record_to_jsonable(record: DecisionRecord) -> dict:
     }
 
 
-def _serialise_for_hash(record: DecisionRecord) -> str:
-    """Canonical JSON for hashing — sorted keys, no whitespace."""
-    payload = _record_to_jsonable(record)
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+def decision_content_hash(block: dict) -> str:
+    """``sha256:<hex>`` of a decision's ``record`` block (sorted keys, no spaces)."""
+    canonical = json.dumps(block, sort_keys=True, separators=(",", ":"), default=str)
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def persist_decision(
@@ -108,21 +120,41 @@ def persist_decision(
     PersistedDecision
         Receipt with the submission id, on-disk record path, and
         the canonical content hash.
+
+    Raises
+    ------
+    DecisionLoadError
+        The submission, its gate record or its review is missing, the files
+        are not those that were submitted, or the review on disk is not the
+        one the decision was made on. Nothing is written then.
     """
     root = home if home is not None else _submission_home()
     submission_dir = root / "submissions" / record.submission_id
-    submission_dir.mkdir(parents=True, exist_ok=True)
     record_path = submission_dir / DECISION_RECORD_FILENAME
 
-    canonical = _serialise_for_hash(record)
-    content_hash = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    # Hashes first, then the review they cover: a review replaced in between
+    # leaves a decision that ``publish`` refuses, never one that it accepts.
+    try:
+        bound = made_on(submission_dir)
+        check_submitted(submission_dir, bound)
+    except BindingError as e:
+        raise DecisionLoadError(f"no decision on {record.submission_id}: {e}") from e
+    review = load_review_record(record.submission_id, home=root)
+    if _review_content_hash(review) != record.review_content_hash:
+        raise DecisionLoadError(
+            f"no decision on {record.submission_id}: the review changed while it "
+            f"was being decided; run `scitex-agentic-journal decide "
+            f"{record.submission_id}` again."
+        )
+    block = {**_record_to_jsonable(record), "made_on": bound}
+    content_hash = decision_content_hash(block)
     written_at = (now or datetime.now(timezone.utc)).isoformat()
 
     payload = {
         "submission_id": record.submission_id,
         "content_hash": content_hash,
         "written_at_utc": written_at,
-        "record": _record_to_jsonable(record),
+        "record": block,
     }
     record_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
