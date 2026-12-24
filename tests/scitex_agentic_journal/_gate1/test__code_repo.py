@@ -140,7 +140,7 @@ def test_clone_code_repo_refuses_pre_existing_destination_path(
     # Act
     # Assert
     with pytest.raises(GateFailure):
-        clone_code_repo(bare_repo_url, dest)
+        clone_code_repo(bare_repo_url, dest, allow_local=True)
 
 
 def test_clone_code_repo_leaves_pre_existing_destination_untouched(
@@ -150,7 +150,7 @@ def test_clone_code_repo_leaves_pre_existing_destination_untouched(
     dest = tmp_path / "preexisting"
     dest.mkdir()
     try:
-        clone_code_repo(bare_repo_url, dest)
+        clone_code_repo(bare_repo_url, dest, allow_local=True)
     except GateFailure:
         pass
     # Act
@@ -159,9 +159,95 @@ def test_clone_code_repo_leaves_pre_existing_destination_untouched(
     assert surviving_entries == []
 
 
+# Refused before git starts: no address below is ever contacted.
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://1.1.1.1/x.git",
+        "ssh://git@1.1.1.1/x.git",
+        "git@1.1.1.1:x.git",
+        "ext::sh -c true",
+        "--upload-pack=true",
+        "https://user:pw@1.1.1.1/x.git",
+        "https://localhost/x.git",
+        "https://127.0.0.1/x.git",
+        "https://10.1.2.3/x.git",
+        "https://169.254.169.254/x.git",
+        "https://[::1]/x.git",
+        "https://1.1.1.1:port/x.git",
+    ],
+)
+def test_clone_code_repo_refuses_addresses_admission_refuses(
+    tmp_path: Path, url: str
+) -> None:
+    # Arrange
+    dest = tmp_path / "clone"
+    # Act
+    # Assert
+    with pytest.raises(GateFailure, match="repository url not accepted"):
+        clone_code_repo(url, dest)
+
+
+def _raised(error: type[Exception], call) -> Exception:
+    """The exception ``call`` ends with; the test fails if it ends without one."""
+    with pytest.raises(error) as caught:
+        call()
+    return caught.value
+
+
+def test_clone_code_repo_refuses_a_local_repository_by_default(
+    tmp_path: Path, bare_repo_url: str
+) -> None:
+    # Arrange
+    dest = tmp_path / "clone"
+    # Act
+    # Assert
+    with pytest.raises(GateFailure, match="repository url not accepted"):
+        clone_code_repo(bare_repo_url, dest)
+
+
+def test_clone_code_repo_does_not_name_the_resolved_address(tmp_path: Path) -> None:
+    # Arrange
+    dest = tmp_path / "clone"
+    # Act
+    error = _raised(
+        GateFailure, lambda: clone_code_repo("https://localhost/x.git", dest)
+    )
+    # Assert
+    assert "127.0.0.1" not in str(error)
+
+
+def test_clone_code_repo_ignores_the_git_settings_of_the_server(
+    tmp_path: Path, bare_repo_url: str
+) -> None:
+    # Arrange
+    settings = tmp_path / "gitconfig"
+    settings.write_text(f'[url "file:///nowhere"]\n\tinsteadOf = {bare_repo_url}\n')
+    # Act
+    with _saved_env("GIT_CONFIG_GLOBAL", str(settings)):
+        repo = clone_code_repo(bare_repo_url, tmp_path / "clone", allow_local=True)
+    # Assert
+    assert repo.head_subject == "fixture: seed commit"
+
+
 # ---------------------------------------------------------------------------
 # clone_code_repo — happy paths against the real local bare repo.
 # ---------------------------------------------------------------------------
+
+
+def test_clone_code_repo_failure_does_not_name_the_clone_directory(
+    tmp_path: Path, bare_repo_url: str
+) -> None:
+    # Arrange
+    blocked = tmp_path / "a-file"
+    blocked.write_text("")
+    dest = blocked / "clone"
+    # Act
+    error = _raised(
+        GateFailure, lambda: clone_code_repo(bare_repo_url, dest, allow_local=True)
+    )
+    # Assert
+    assert str(dest) not in str(error)
 
 
 def test_clone_code_repo_returns_cloned_repo_instance(
@@ -170,7 +256,7 @@ def test_clone_code_repo_returns_cloned_repo_instance(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
     assert isinstance(repo, ClonedRepo)
 
@@ -181,7 +267,7 @@ def test_clone_code_repo_records_submitted_url_verbatim(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
     assert repo.repo_url == bare_repo_url
 
@@ -192,20 +278,20 @@ def test_clone_code_repo_materialises_destination_path_on_disk(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
     assert repo.path == dest.resolve()
 
 
-def test_clone_code_repo_copies_working_tree_contents(
+def test_clone_code_repo_checks_out_no_files(
     tmp_path: Path, bare_repo_url: str
 ) -> None:
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
-    assert (repo.path / "README.md").read_text() == "# fixture\n"
+    assert [p.name for p in repo.path.iterdir()] == [".git"]
 
 
 def test_clone_code_repo_reports_full_head_commit_hash(
@@ -214,7 +300,7 @@ def test_clone_code_repo_reports_full_head_commit_hash(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
     assert len(repo.head_commit) == 40
 
@@ -225,7 +311,7 @@ def test_clone_code_repo_reports_head_commit_subject(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
     assert repo.head_subject == "fixture: seed commit"
 
@@ -236,7 +322,7 @@ def test_clone_code_repo_uses_shallow_clone_by_default(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
     assert (repo.path / ".git" / "shallow").exists()
 
@@ -247,7 +333,7 @@ def test_clone_code_repo_full_history_when_depth_is_zero(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest, depth=0)
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True, depth=0)
     # Assert
     assert not (repo.path / ".git" / "shallow").exists()
 
@@ -258,7 +344,7 @@ def test_clone_code_repo_pins_main_branch_when_ref_is_main(
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    repo = clone_code_repo(bare_repo_url, dest, ref="main")
+    repo = clone_code_repo(bare_repo_url, dest, allow_local=True, ref="main")
     # Assert
     assert repo.head_subject == "fixture: seed commit"
 
@@ -276,7 +362,7 @@ def test_clone_code_repo_raises_when_url_does_not_resolve_to_repo(
     # Act
     # Assert
     with pytest.raises(GateFailure):
-        clone_code_repo(f"file://{ghost}", tmp_path / "clone")
+        clone_code_repo(f"file://{ghost}", tmp_path / "clone", allow_local=True)
 
 
 def test_clone_code_repo_cleans_up_destination_after_clone_failure(
@@ -286,7 +372,7 @@ def test_clone_code_repo_cleans_up_destination_after_clone_failure(
     ghost = tmp_path / "does-not-exist.git"
     dest = tmp_path / "clone"
     try:
-        clone_code_repo(f"file://{ghost}", dest)
+        clone_code_repo(f"file://{ghost}", dest, allow_local=True)
     except GateFailure:
         pass
     # Act
@@ -305,7 +391,7 @@ def test_clone_code_repo_raises_when_target_is_not_a_git_repository(
     # Act
     # Assert
     with pytest.raises(GateFailure):
-        clone_code_repo(f"file://{not_a_repo}", tmp_path / "clone")
+        clone_code_repo(f"file://{not_a_repo}", tmp_path / "clone", allow_local=True)
 
 
 def test_clone_code_repo_raises_when_git_binary_is_not_on_path(
@@ -317,7 +403,7 @@ def test_clone_code_repo_raises_when_git_binary_is_not_on_path(
     # Assert
     with _saved_env("PATH", ""):
         with pytest.raises(GateFailure):
-            clone_code_repo("file:///tmp/whatever.git", dest)
+            clone_code_repo("file:///tmp/whatever.git", dest, allow_local=True)
 
 
 # ---------------------------------------------------------------------------
@@ -325,23 +411,34 @@ def test_clone_code_repo_raises_when_git_binary_is_not_on_path(
 # ---------------------------------------------------------------------------
 
 
-def test_cloned_code_repo_yields_repo_with_working_tree(
+def test_cloned_code_repo_yields_a_repo_on_disk(
     bare_repo_url: str,
 ) -> None:
     # Arrange
-    readme_exists: bool = False
+    url = bare_repo_url
     # Act
-    with cloned_code_repo(bare_repo_url) as repo:
-        readme_exists = (repo.path / "README.md").exists()
+    with cloned_code_repo(url, allow_local=True) as repo:
+        on_disk = (repo.path / ".git").is_dir()
     # Assert
-    assert readme_exists is True
+    assert on_disk is True
+
+
+def test_clone_code_repo_refuses_a_repository_over_the_size_limit(
+    tmp_path: Path, bare_repo_url: str
+) -> None:
+    # Arrange
+    dest = tmp_path / "clone"
+    # Act
+    # Assert
+    with pytest.raises(GateFailure, match="repository is too large"):
+        clone_code_repo(bare_repo_url, dest, allow_local=True, max_bytes=1000)
 
 
 def test_cloned_code_repo_removes_tempdir_after_context_exit(
     bare_repo_url: str,
 ) -> None:
     # Arrange
-    with cloned_code_repo(bare_repo_url) as repo:
+    with cloned_code_repo(bare_repo_url, allow_local=True) as repo:
         kept_path = repo.path
     # Act
     survived = kept_path.exists()
@@ -357,7 +454,7 @@ def test_cloned_code_repo_propagates_clone_failure_to_caller(
     # Act
     # Assert
     with pytest.raises(GateFailure):
-        with cloned_code_repo(bad_url):
+        with cloned_code_repo(bad_url, allow_local=True):
             pass
 
 

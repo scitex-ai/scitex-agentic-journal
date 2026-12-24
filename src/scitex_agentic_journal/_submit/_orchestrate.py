@@ -79,9 +79,13 @@ def _run_orcid(submission: Submission) -> OrcidRecord:
         raise Gate1Failure(exc) from exc
 
 
-def _run_code_repo(submission: Submission) -> tuple[str, str]:
+def _run_code_repo(
+    submission: Submission, *, allow_local: bool = False
+) -> tuple[str, str]:
     try:
-        with cloned_code_repo(submission.code_repo_url) as repo:
+        with cloned_code_repo(
+            submission.code_repo_url, allow_local=allow_local
+        ) as repo:
             return repo.head_commit, repo.head_subject
     except GateFailure as exc:
         raise Gate1Failure(exc) from exc
@@ -94,7 +98,9 @@ def _run_clew(submission: Submission) -> ClewVerification:
         raise Gate1Failure(exc) from exc
 
 
-def run_gate1(submission: Submission) -> Gate1Verdict:
+def run_gate1(
+    submission: Submission, *, allow_local_repositories: bool = False
+) -> Gate1Verdict:
     """Run the three Gate-1 checks in declared order, short-circuit on fail.
 
     Parameters
@@ -102,6 +108,9 @@ def run_gate1(submission: Submission) -> Gate1Verdict:
     submission :
         The typed bundle descriptor produced by
         :func:`scitex_agentic_journal._submit.load_submission`.
+    allow_local_repositories :
+        Accept repository paths and ``file://`` (operator-run local journals
+        only), as ``admission evaluate --allow-local-repositories`` does.
 
     Returns
     -------
@@ -116,7 +125,9 @@ def run_gate1(submission: Submission) -> Gate1Verdict:
         the CLI prints a single line without losing detail.
     """
     orcid_record = _run_orcid(submission)
-    head_commit, head_subject = _run_code_repo(submission)
+    head_commit, head_subject = _run_code_repo(
+        submission, allow_local=allow_local_repositories
+    )
     clew_verification = _run_clew(submission)
     return Gate1Verdict(
         submission=submission,

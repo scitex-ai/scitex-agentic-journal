@@ -21,7 +21,12 @@ def register_submit_command(main_group: click.Group) -> None:
         "bundle_dir",
         type=click.Path(exists=True, file_okay=False, dir_okay=True),
     )
-    def submit(bundle_dir: str) -> None:
+    @click.option(
+        "--allow-local-repositories",
+        is_flag=True,
+        help="Accept repository paths and file:// (operator-run local journals only).",
+    )
+    def submit(bundle_dir: str, allow_local_repositories: bool) -> None:
         """Submit a manuscript bundle through Gate-1.
 
         Loads ``<bundle>/bundle.yaml``, runs the three structural
@@ -52,7 +57,9 @@ def register_submit_command(main_group: click.Group) -> None:
         except SubmissionLoadError as e:
             raise click.ClickException(str(e)) from e
         try:
-            verdict = run_gate1(submission)
+            verdict = run_gate1(
+                submission, allow_local_repositories=allow_local_repositories
+            )
         except Gate1Failure as f:
             # `GateFailure.__str__` already produces the canonical
             # `GATE-1 FAIL [<check>]: <reason> -- <detail>` line.
