@@ -7,7 +7,8 @@
 * ``review``: all of ``review.json``;
 * ``gate1``: all of ``gate1.json``.
 
-``publish`` computes them again and refuses when one differs or is missing.
+Minting a persistent id and ``publish`` compute them again and refuse when one
+differs or is missing.
 There is no way to skip this: the only way on is a new decision.
 """
 
@@ -78,7 +79,10 @@ def check_made_on(submission_id: str, submission_dir: Path, record: object) -> N
         raise BindingError(
             f"the decision on {submission_id} does not say what it was made on; {again}"
         )
-    now = made_on(submission_dir)
+    try:
+        now = made_on(submission_dir)
+    except BindingError as e:
+        raise BindingError(f"{e}; {again}") from e
     for key, changed in _CHANGED.items():
         if bound[key] != now[key]:
             raise BindingError(

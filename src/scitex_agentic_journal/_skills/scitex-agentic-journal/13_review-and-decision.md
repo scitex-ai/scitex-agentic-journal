@@ -56,8 +56,8 @@ raises `NoRealReviewError`. The `DecisionRecord` keeps the verdict, the rules
 version, every rule result and the hash of the review it used.
 
 `decision.json` also names what the decision was made on (`made_on`): one hash
-each for the submission's files, `review.json` and `gate1.json`. `publish`
-refuses when one of them has changed. `decide` itself refuses when the files are
+each for the submission's files, `review.json` and `gate1.json`. Minting an ID
+and `publish` refuse when one of them has changed. `decide` itself refuses when the files are
 no longer those that were submitted, and then `submit` has to run again.
 
 ## What these gates do not do

@@ -145,9 +145,7 @@ def _run_full_pipeline(home: Path) -> None:
     decide_result = runner.invoke(cli_main, ["decide", SUBMISSION_ID])
     assert decide_result.exit_code == 0, decide_result.output
 
-    persistent_id = mint_for_submission(
-        SUBMISSION_ID, backend="internal", home=home, now=FIXED_NOW
-    )
+    persistent_id = mint_for_submission(SUBMISSION_ID, backend="internal", home=home)
     persist_persistent_id(
         SUBMISSION_ID, persistent_id, home=home, now=FIXED_NOW
     )
@@ -296,12 +294,11 @@ def test_decision_json_carries_rules_version(pipeline_home: Path) -> None:
     assert rules_version, f"expected non-empty rules_version; payload={payload}"
 
 
-def test_persistent_id_json_uses_internal_backend_prefix(
+def test_persistent_id_has_the_date_of_the_decision(
     pipeline_home: Path,
 ) -> None:
     """``InternalIdMinter`` emits ``scitex-aj-<YYYYMMDD>-<slug>-<hash6>``;
-    we pinned ``decided_at`` to 2026-06-13 above so the date prefix is
-    deterministic.
+    the date is the one in ``decision.json``.
 
     The M4 persister wraps the typed record under ``record:`` (same
     pattern as ``decision.json``), so the actual id lives at
@@ -310,10 +307,12 @@ def test_persistent_id_json_uses_internal_backend_prefix(
     # Arrange
     path = _submission_dir(pipeline_home) / "persistent_id.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
+    decision = json.loads((path.parent / "decision.json").read_text(encoding="utf-8"))
+    decided_on = decision["record"]["decided_at"][:10].replace("-", "")
     # Act
     pid = payload.get("record", {}).get("persistent_id", "")
     # Assert
-    assert pid.startswith("scitex-aj-20260613-")
+    assert pid.startswith(f"scitex-aj-{decided_on}-")
 
 
 def test_published_bundle_json_references_persistent_id(

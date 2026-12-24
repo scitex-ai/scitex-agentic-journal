@@ -32,8 +32,8 @@ def register_decide_command(main_group: click.Group) -> None:
         decision by hash.
 
         The decision names, by hash, the submission files, the review and
-        the gate record it was made on. ``publish`` refuses when one of them
-        has changed since; run this command again then.
+        the gate record it was made on. Minting an id and ``publish`` refuse
+        when one of them has changed since; run this command again then.
 
         On load / engine errors raises a single-line ``click.ClickException``
         (no traceback) — mirrors the ``review`` and ``submit`` shape.

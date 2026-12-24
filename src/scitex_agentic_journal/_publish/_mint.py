@@ -1,8 +1,9 @@
-"""Mint a persistent ID for a persisted submission.
+"""Mint a persistent ID for an accepted submission.
 
 The publish stage runs after gate-3 (editorial decision) returns
-``accept``. :func:`mint_for_submission` is the public entry point —
-load the submission's gate-1 record from disk, derive the
+``accept``. :func:`mint_for_submission` is the public entry point:
+load the submission's gate-1 record from disk, check that its decision
+accepts what is there now (``_accepted.py``), derive the
 :class:`MintInput`, dispatch to the configured backend, and return
 the :class:`PersistentId`.
 
@@ -17,8 +18,7 @@ of ``bundle.yaml`` to add a mandatory ``title`` key. We:
 2. Otherwise fall back to a deterministic title derived from the
    submission id so the mint still succeeds.
 
-This keeps M4 unblocked by M5 (decision engine) and by any future
-manifest-schema bump that adds a first-class ``title`` field.
+A future manifest-schema bump may add a first-class ``title`` field.
 """
 
 from __future__ import annotations
@@ -26,12 +26,16 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 import yaml
 
+from scitex_agentic_journal._publish._accepted import (
+    NotAcceptedError,
+    accepted_decision,
+)
 from scitex_agentic_journal._publish._select import select_minter
 from scitex_agentic_journal._publish._types import (
     Backend,
@@ -45,7 +49,7 @@ avoid pulling the producer module into the publish dependency tree)."""
 
 
 class MintLoadError(Exception):
-    """The persisted submission record needed for minting is missing or malformed."""
+    """The submission cannot get a persistent id; the message says what to run."""
 
 
 @dataclass(frozen=True)
@@ -140,15 +144,28 @@ def _build_context(submission_id: str, payload: dict) -> _MintContext:
     )
 
 
+def _decided_at(submission_id: str, record: dict) -> datetime:
+    """The time in the decision record. A bad one is refused, never replaced."""
+    raw = record.get("decided_at")
+    try:
+        return datetime.fromisoformat(raw)
+    except (TypeError, ValueError) as e:
+        raise MintLoadError(
+            f"no persistent id for {submission_id}: the decision record has no valid "
+            f"time (decided_at is {raw!r}); run `scitex-agentic-journal decide "
+            f"{submission_id}` again."
+        ) from e
+
+
 def mint_for_submission(
     submission_id: str,
     *,
     backend: Backend = "internal",
     home: Optional[Path] = None,
-    now: Optional[datetime] = None,
-    decision_record: Optional[dict] = None,
 ) -> PersistentId:
-    """Mint a :class:`PersistentId` for ``submission_id``.
+    """Mint a :class:`PersistentId` for an accepted submission.
+
+    The date in the id is that of the decision, read from ``decision.json``.
 
     Parameters
     ----------
@@ -156,17 +173,10 @@ def mint_for_submission(
         The ``sub_YYYY_MM_DD_<hex>`` token written by M1.
     backend :
         Which :class:`IdMinter` backend to use. Defaults to
-        ``"internal"`` so M4 can mint without any external auth.
+        ``"internal"``, which needs no external auth.
     home :
         Override the submission-home root. ``None`` honours
         ``$SCITEX_AGENTIC_JOURNAL_HOME``; tests inject ``tmp_path``.
-    now :
-        Fallback for ``decided_at`` when no decision record is
-        present. Tests inject a deterministic value.
-    decision_record :
-        Optional decision payload from M5 (#7). When present and it
-        carries an ISO-8601 ``decided_at`` field, that timestamp is
-        used as ``MintInput.decided_at``.
 
     Returns
     -------
@@ -176,39 +186,21 @@ def mint_for_submission(
     Raises
     ------
     MintLoadError
-        Submission directory or ``gate1.json`` is missing / malformed.
+        The submission or its gate record is missing or malformed; nobody
+        accepted it; its files or records changed after the decision; or the
+        decision has no valid time. No backend is called then.
     """
     root = home if home is not None else _submission_home()
     payload = _load_gate1_payload(submission_id, root)
+    try:
+        decision = accepted_decision(submission_id, root / "submissions" / submission_id)
+    except NotAcceptedError as e:
+        raise MintLoadError(f"no persistent id for {submission_id}: {e}") from e
     ctx = _build_context(submission_id, payload)
-
-    decided_at = _decided_at_from_records(decision_record, now)
-
     mint_input = MintInput(
         submission_id=ctx.submission_id,
         title=ctx.title,
         corresponding_author_orcid=ctx.corresponding_author_orcid,
-        decided_at=decided_at,
+        decided_at=_decided_at(submission_id, decision.record),
     )
-    minter = select_minter(backend)
-    return minter.mint(mint_input)
-
-
-def _decided_at_from_records(
-    decision_record: Optional[dict],
-    now: Optional[datetime],
-) -> datetime:
-    """Prefer a real decision timestamp; fall back to ``now`` then UTC now."""
-    if isinstance(decision_record, dict):
-        raw = decision_record.get("decided_at")
-        if isinstance(raw, str) and raw.strip():
-            try:
-                return datetime.fromisoformat(raw)
-            except ValueError:
-                # Fall through to ``now`` below — a malformed decision
-                # timestamp should not block minting; the operator can
-                # see the bad value in the decision record itself.
-                pass
-    if now is not None:
-        return now
-    return datetime.now(timezone.utc)
+    return select_minter(backend).mint(mint_input)

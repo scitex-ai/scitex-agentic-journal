@@ -14,7 +14,7 @@ stages under ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/``:
   ``content_hash`` is the ``decision_record_id`` and its ``verdict``
   must be ``"accept"``. M5 refuses to publish anything else, and refuses
   when the submission files, the review or the gate record are not those
-  the decision was made on (``_decide/_binding.py``).
+  the decision was made on (``_accepted.py``).
 * ``persistent_id.json`` — written by ``scitex-agentic-journal``
   (M4 — issue #8, lands in a sibling PR). Carries the minted
   ``persistent_id`` and the minter ``backend``.
@@ -36,8 +36,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from scitex_agentic_journal._decide._binding import BindingError, check_made_on
-from scitex_agentic_journal._decide._persist import decision_content_hash
+from scitex_agentic_journal._publish._accepted import (
+    NotAcceptedError,
+    accepted_decision,
+)
 
 
 class PublishLoadError(Exception):
@@ -178,48 +180,11 @@ def load_submission_records(
             "'content_hash' — re-run `scitex-agentic-journal review`."
         )
 
-    # ----- decision.json (decision_record_id + verdict gate) ----------------
-    decision_path = submission_dir / "decision.json"
-    decision = _read_json(
-        decision_path,
-        missing_msg=(
-            f"submission {submission_id} is missing its decision.json "
-            f"({decision_path}) — run `scitex-agentic-journal decide` first."
-        ),
-        role="decision.json",
-    )
-    decision_record_id = decision.get("content_hash")
-    if not isinstance(decision_record_id, str) or not decision_record_id:
-        raise PublishLoadError(
-            f"decision.json at {decision_path} is missing its "
-            "top-level 'content_hash' — re-run "
-            "`scitex-agentic-journal decide`."
-        )
-    # The M3 persister puts ``verdict`` inside the ``record`` block (it
-    # is a typed-record field, not envelope metadata). Read it there
-    # first; older records have it at the top level. Those also lack the
-    # hashes of what they were made on, so an "accept" is refused below.
-    record_block = decision.get("record") if isinstance(decision.get("record"), dict) else None
-    verdict = None
-    if record_block is not None:
-        verdict = record_block.get("verdict")
-    if verdict is None:
-        verdict = decision.get("verdict")
-    if verdict != "accept":
-        raise PublishLoadError(
-            f"submission {submission_id} cannot be published: "
-            f"decision verdict is {verdict!r}, not 'accept'. Only "
-            "accepted submissions hand off to scitex-live-paper."
-        )
+    # ----- decision.json (it must accept what is there now) -----------------
     try:
-        check_made_on(submission_id, submission_dir, record_block)
-    except BindingError as e:
+        decision = accepted_decision(submission_id, submission_dir)
+    except NotAcceptedError as e:
         raise PublishLoadError(f"cannot be published: {e}") from e
-    if decision_content_hash(record_block) != decision_record_id:
-        raise PublishLoadError(
-            "cannot be published: the decision record changed after it was written; "
-            f"run `scitex-agentic-journal decide {submission_id}` again."
-        )
 
     # ----- persistent_id.json (minted id from M4) ---------------------------
     persistent_id_path = submission_dir / "persistent_id.json"
@@ -232,7 +197,7 @@ def load_submission_records(
         ),
         role="persistent_id.json",
     )
-    # Same pattern as ``decision.json`` above: the M4 persister wraps
+    # Same pattern as ``decision.json``: the M4 persister wraps
     # the typed record under a ``record:`` block so ``persistent_id``
     # is nested. Read there first, top-level fall back for the M5
     # pre-M4 synthetic mocks.
@@ -252,7 +217,7 @@ def load_submission_records(
         submission_id=submission_id,
         manuscript_dir=manuscript_dir,
         review_record_id=review_record_id,
-        decision_record_id=decision_record_id,
+        decision_record_id=decision.record_id,
         persistent_id=persistent_id,
     )
 

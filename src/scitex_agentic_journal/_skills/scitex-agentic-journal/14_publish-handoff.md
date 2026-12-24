@@ -7,11 +7,12 @@ tags: [scitex-agentic-journal-publish-handoff]
 
 # Gate-4 persistent ID + publish hand-off
 
-Only a submission with the verdict `accept` can be published. The decision
-must still fit: if the submission's files, the review or the gate record changed
-after it, or if it was made by an earlier version and does not name them, `publish`
-refuses. Run `scitex-agentic-journal decide SUBMISSION_ID` again; there is no
-option to skip this.
+Only a submission with the verdict `accept` gets a persistent ID and can be
+published. The decision must still fit: if the submission's files, the review or
+the gate record changed after it, or if it was made by an earlier version and does
+not name them, minting raises `MintLoadError` and `publish` refuses. The message
+says what to run, mostly `scitex-agentic-journal decide SUBMISSION_ID` again;
+there is no option to skip this.
 
 ## 1. Mint a persistent ID (Python only)
 
@@ -21,6 +22,9 @@ from scitex_agentic_journal._publish import mint_for_submission, persist_persist
 pid = mint_for_submission(submission_id, backend="internal")
 persist_persistent_id(submission_id, pid)
 ```
+
+The date in the ID is that of the decision, read from `decision.json`. A decision
+without a valid time is refused.
 
 | Backend | What it does |
 |---|---|

@@ -109,6 +109,17 @@ def decide(home: Path):
     return persist_decision(decision, home=home, now=FIXED_TIME)
 
 
+def decided(home: Path, *, verdict: str = "accept", title: str = "") -> Path:
+    """Submission, review and decision: what minting starts from."""
+    submission_dir = write_gate1(home)
+    (home / "bundle" / "bundle.yaml").write_text(
+        json.dumps({"title": title}), encoding="utf-8"
+    )
+    persist_review(live_review(verdict), home=home, now=FIXED_TIME)
+    decide(home)
+    return submission_dir
+
+
 def ready_to_publish(
     home: Path,
     *,
@@ -116,9 +127,7 @@ def ready_to_publish(
     persistent_id: str = PERSISTENT_ID,
 ) -> Path:
     """Submission, review, decision and persistent id, in this order."""
-    submission_dir = write_gate1(home)
-    persist_review(live_review(verdict), home=home, now=FIXED_TIME)
-    decide(home)
+    submission_dir = decided(home, verdict=verdict)
     persist_persistent_id(
         SUBMISSION_ID,
         PersistentId(persistent_id=persistent_id, backend="internal"),

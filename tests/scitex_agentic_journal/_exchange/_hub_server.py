@@ -1,7 +1,8 @@
 """A small Hub for the tests: the review API over real HTTP on this machine.
 
 It runs the package's own open-review rules on a ``MemoryReviewStore``, so a
-test sees the refusals that a Hub gives; paging uses the API's own cursors. ``busy`` answers 503 that many times.
+test sees the refusals that a Hub gives; paging uses the API's own cursors. ``busy`` answers 503 that many times,
+``limited`` 429 with ``retry_after`` in the header of that name.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ class ReviewHub:
         )
         rv.submit(self.store, owner, paper_title="paper", live_paper_path="/live/")
         self.busy = 0
+        self.limited = 0
+        self.retry_after = "0"
         self.keys_seen = []
 
     def full(self, ticket):
@@ -100,10 +103,12 @@ def _handler(hub):
         def log_message(self, *args):
             """Keep the test output quiet."""
 
-        def _send(self, status, payload):
+        def _send(self, status, payload, headers=()):
             raw = json.dumps(payload).encode()
             self.send_response(status)
             self.send_header("Content-Length", str(len(raw)))
+            for name, value in headers:
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(raw)
 
@@ -114,6 +119,10 @@ def _handler(hub):
             if hub.busy:
                 hub.busy -= 1
                 return self._send(503, {})
+            if hub.limited:
+                hub.limited -= 1
+                refusal = {"code": "api.rate_limited", "detail": "slow down"}
+                return self._send(429, refusal, [("Retry-After", hub.retry_after)])
             url = urlsplit(self.path)
             path = url.path.removeprefix("/api/v1/hub/")
             who = viewer(self.headers["Authorization"].removeprefix("Bearer "))

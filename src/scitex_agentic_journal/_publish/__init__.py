@@ -17,8 +17,8 @@ This package ships:
 * :func:`select_minter` — pick an :class:`IdMinter` from a backend
   name (raises on unknown).
 * :func:`mint_for_submission` — orchestrate a mint over a persisted
-  Gate-1 record; raise :class:`MintLoadError` if the submission is
-  missing.
+  submission; raise :class:`MintLoadError` unless its decision accepts
+  the files and records there are now.
 * :func:`persist_persistent_id` — write ``persistent_id.json`` next
   to the existing gate-1 / review / decision records.
 * :func:`publish_submission` — hand off an accepted submission to a

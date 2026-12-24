@@ -64,6 +64,7 @@ scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewe
 - After two rounds without agreement the ticket says "Needs a person" and stays open.
 - A fatal or major finding that the authors refused to act on also stays open for a person, even if the reviewer accepts the reason: that judgement can differ from run to run. The same holds for every new finding (`N…`) that a correction caused, whatever its severity.
 - Posting the same file again adds nothing.
+- When the Hub answers 429 (too many requests), a command waits as long as the Hub asks and tries again, up to four times. If the Hub asks for more than 2 minutes, the command stops and says when to try again; then run it again.
 
 ## `skills` group (§1a)
 
