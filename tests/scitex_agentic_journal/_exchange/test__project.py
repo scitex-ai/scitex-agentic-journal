@@ -51,6 +51,15 @@ def prepare(desk, repo, **kw):
     return prepare_inputs(desk / "inputs", desk / "paper.pdf", project=repo, **kw)
 
 
+def refusal(desk, repo):
+    """What the refusal says; empty if the project was accepted."""
+    try:
+        prepare(desk, repo)
+    except ExchangeError as exc:
+        return str(exc)
+    return ""
+
+
 def test_only_committed_files_are_copied(desk):
     # Arrange
     repo = repository(desk, analyse__py="x = 1\n")
@@ -104,20 +113,18 @@ def test_the_message_does_not_show_the_secret(desk):
     # Arrange
     repo = repository(desk, a__py=SECRET_LINE)
     # Act
-    with pytest.raises(ExchangeError) as refused:
-        prepare(desk, repo)
+    said = refusal(desk, repo)
     # Assert
-    assert FAKE not in str(refused.value)
+    assert (said != "", FAKE in said) == (True, False)
 
 
 def test_a_refused_project_leaves_no_folder(desk):
     # Arrange
     repo = repository(desk, a__py=SECRET_LINE)
     # Act
-    with pytest.raises(ExchangeError):
-        prepare(desk, repo)
+    said = refusal(desk, repo)
     # Assert
-    assert not (desk / "inputs").exists()
+    assert (said != "", (desk / "inputs").exists()) == (True, False)
 
 
 def test_a_finding_somebody_looked_at_may_pass(desk):
