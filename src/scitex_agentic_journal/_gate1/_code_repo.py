@@ -2,7 +2,7 @@
 
 This module implements :func:`clone_code_repo` (explicit destination) and
 its context-manager helper :func:`cloned_code_repo` (auto-tempdir). Both
-shell out to the real ``git`` binary via :mod:`subprocess`; we do not
+run the real ``git`` binary (:mod:`scitex_agentic_journal._git_source`); we do not
 embed any pure-Python git, do not mock the subprocess call in CI, and do
 not silently fall back.
 
@@ -19,7 +19,6 @@ References
 from __future__ import annotations
 
 import shutil
-import subprocess
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,13 +26,17 @@ from pathlib import Path
 from typing import Final, Iterator
 
 from scitex_agentic_journal._gate1._errors import GateFailure
-from scitex_agentic_journal._netpolicy import OutboundBlockedError, git_source_policy
+from scitex_agentic_journal._git_source import GitSourceError, clone_source, run_git
+from scitex_agentic_journal._netpolicy import GitTooOldError, OutboundBlockedError
 
 DEFAULT_CLONE_DEPTH: Final[int] = 1
 """Shallow clone by default — we only need HEAD for the structural gate."""
 
 DEFAULT_CLONE_TIMEOUT_S: Final[float] = 60.0
 """Fail loud on slowness; the gate must not hang the pipeline."""
+
+DEFAULT_CLONE_MAX_BYTES: Final[int] = 512 << 20
+"""Largest clone on disk (512 MB)."""
 
 
 @dataclass(frozen=True)
@@ -45,7 +48,7 @@ class ClonedRepo:
     repo_url :
         The URL we cloned from (verbatim, as the author submitted it).
     path :
-        Absolute path to the working tree we materialised.
+        Absolute path of the clone. It has no checked-out files.
     head_commit :
         Full 40-char commit hash at ``HEAD``.
     head_subject :
@@ -66,6 +69,7 @@ def clone_code_repo(
     ref: str | None = None,
     timeout_s: float = DEFAULT_CLONE_TIMEOUT_S,
     allow_local: bool = False,
+    max_bytes: int = DEFAULT_CLONE_MAX_BYTES,
 ) -> ClonedRepo:
     """Shallow-clone ``repo_url`` into ``destination`` via real ``git``.
 
@@ -88,6 +92,8 @@ def clone_code_repo(
         Subprocess timeout.
     allow_local :
         Also accept paths and ``file://`` (operator-run local journals).
+    max_bytes :
+        Largest clone on disk; git is stopped when it writes more.
 
     Returns
     -------
@@ -97,7 +103,7 @@ def clone_code_repo(
     ------
     GateFailure
         On empty URL, missing ``git`` binary, pre-existing destination,
-        clone failure, or timeout. Loud, structured, actionable.
+        clone failure, timeout or size. Loud, structured, actionable.
     """
     url = (repo_url or "").strip()
     if not url:
@@ -106,18 +112,6 @@ def clone_code_repo(
             reason="empty repository url",
             detail="submission bundle did not provide a code repository url",
         )
-
-    try:
-        pin, git_env = git_source_policy(url, allow_local=allow_local)
-    except OutboundBlockedError as exc:
-        raise GateFailure(
-            check="code_repo",
-            reason="repository url not accepted",
-            detail=(
-                f"{url!r}: give the https:// address of a public repository, "
-                "without credentials"
-            ),
-        ) from exc
 
     if shutil.which("git") is None:
         raise GateFailure(
@@ -140,53 +134,48 @@ def clone_code_repo(
             ),
         )
 
-    cmd: list[str] = ["git", *pin, "clone", "--quiet"]
+    options = ["--no-tags", "--single-branch"]
     if depth and depth > 0:
-        cmd += ["--depth", str(depth)]
+        options += ["--depth", str(depth)]
     if ref:
-        cmd += ["--branch", ref]
-    cmd += ["--", url, str(destination)]
+        options += ["--branch", ref]
 
     # Imported here: the admission package itself imports this one.
     from scitex_agentic_journal._admission._proc import child_env
 
-    try:
-        with tempfile.TemporaryDirectory(prefix="scitex-aj-git-home-") as home:
-            completed = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                check=False,
-                env={**child_env(Path(home)), **git_env},
+    with tempfile.TemporaryDirectory(prefix="scitex-aj-git-home-") as home:
+        try:
+            env = clone_source(
+                url,
+                destination,
+                env=child_env(Path(home)),
+                timeout_s=timeout_s,
+                max_bytes=max_bytes,
+                options=options,
+                allow_local=allow_local,
             )
-    except subprocess.TimeoutExpired as exc:
-        # destination may be half-populated — clean up so callers do not
-        # see a stale partial clone.
-        if destination.exists():
-            shutil.rmtree(destination, ignore_errors=True)
-        raise GateFailure(
-            check="code_repo",
-            reason="git clone timed out",
-            detail=(
-                f"timeout after {timeout_s:.1f}s cloning {url} -> {destination}"
-            ),
-        ) from exc
-
-    if completed.returncode != 0:
-        if destination.exists():
-            shutil.rmtree(destination, ignore_errors=True)
-        stderr = (completed.stderr or "").strip()
-        raise GateFailure(
-            check="code_repo",
-            reason="git clone failed",
-            detail=(
-                f"exit {completed.returncode} cloning {url}: "
-                f"{stderr[:400] or '<empty stderr>'}"
-            ),
+        except OutboundBlockedError as exc:
+            raise GateFailure(
+                check="code_repo",
+                reason="repository url not accepted",
+                detail=(
+                    f"{url!r}: give the https:// address of a public repository, "
+                    "without credentials or a port"
+                ),
+            ) from exc
+        except GitTooOldError as exc:
+            raise GateFailure(
+                check="code_repo", reason="git is too old", detail=str(exc)
+            ) from exc
+        except GitSourceError as exc:
+            raise GateFailure(
+                check="code_repo",
+                reason=exc.reason,
+                detail=f"cloning {url}: {exc.detail}",
+            ) from exc
+        head_commit, head_subject = _read_head(
+            destination, url=url, env=env, max_bytes=max_bytes
         )
-
-    head_commit, head_subject = _read_head(destination, url=url)
     return ClonedRepo(
         repo_url=url,
         path=destination.resolve(),
@@ -203,6 +192,7 @@ def cloned_code_repo(
     ref: str | None = None,
     timeout_s: float = DEFAULT_CLONE_TIMEOUT_S,
     allow_local: bool = False,
+    max_bytes: int = DEFAULT_CLONE_MAX_BYTES,
 ) -> Iterator[ClonedRepo]:
     """Clone into a tempdir, yield the :class:`ClonedRepo`, then clean up.
 
@@ -220,34 +210,35 @@ def cloned_code_repo(
             ref=ref,
             timeout_s=timeout_s,
             allow_local=allow_local,
+            max_bytes=max_bytes,
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _read_head(repo_path: Path, *, url: str) -> tuple[str, str]:
+def _read_head(
+    repo_path: Path, *, url: str, env: dict[str, str], max_bytes: int
+) -> tuple[str, str]:
     """Return (full commit hash, subject line) of HEAD via real ``git``."""
     try:
-        out = subprocess.run(
-            ["git", "-C", str(repo_path), "log", "-1", "--format=%H%n%s"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10.0,
-        ).stdout
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        out = run_git(
+            ["-C", str(repo_path), "log", "-1", "--no-show-signature", "--format=%H%n%s"],
+            repo_path,
+            env=env,
+            timeout_s=10.0,
+            max_bytes=max_bytes,
+        )
+    except GitSourceError as exc:
         raise GateFailure(
             check="code_repo",
             reason="cloned repo has no readable HEAD",
-            detail=f"git log failed in {repo_path} (url={url}): {exc}",
+            detail=f"{url}: {exc}",
         ) from exc
     lines = out.splitlines()
     if not lines or len(lines[0]) != 40:
         raise GateFailure(
             check="code_repo",
             reason="cloned repo HEAD shape unexpected",
-            detail=f"git log output: {out!r}",
+            detail=f"git log output: {out[:200]!r}",
         )
-    commit = lines[0]
-    subject = lines[1] if len(lines) > 1 else ""
-    return commit, subject
+    return lines[0], lines[1] if len(lines) > 1 else ""

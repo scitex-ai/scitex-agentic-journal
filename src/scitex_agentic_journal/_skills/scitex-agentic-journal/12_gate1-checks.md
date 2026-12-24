@@ -12,7 +12,7 @@ Gate-1 is the **only gate implemented in M1**. No AI review yet — just structu
 ## What gate-1 verifies
 
 1. **ORCID resolvable** — the corresponding author's ORCID iD resolves via `pub.orcid.org/v3.0/{orcid}` and returns 200 + a `person` block.
-2. **Code repo cloneable** — `code_repo_url` is a public `https://` address without credentials, and a shallow `git clone` of it works (nothing is run). Redirects are not followed. On a journal you run yourself, `submit --allow-local-repositories` also accepts paths and `file://`.
+2. **Code repo cloneable** — `code_repo_url` is a public `https://` address without credentials, without a port, and a shallow `git clone` of it works within 60 s and 512 MB (no files are checked out, nothing is run). Redirects are not followed. Needs git 2.37 or newer. On a journal you run yourself, `submit --allow-local-repositories` also accepts paths and `file://`.
 3. **Clew DAG present + ≥ 1 green claim** — the `dag/` directory exists, `claims.yaml` parses as Clew claim manifest, and at least one claim has `VerificationStatus.GREEN`.
 
 Implementations live under `scitex_agentic_journal/_gate1/`. Currently landed:

@@ -260,7 +260,7 @@ def test_clone_code_repo_materialises_destination_path_on_disk(
     assert repo.path == dest.resolve()
 
 
-def test_clone_code_repo_copies_working_tree_contents(
+def test_clone_code_repo_checks_out_no_files(
     tmp_path: Path, bare_repo_url: str
 ) -> None:
     # Arrange
@@ -268,7 +268,7 @@ def test_clone_code_repo_copies_working_tree_contents(
     # Act
     repo = clone_code_repo(bare_repo_url, dest, allow_local=True)
     # Assert
-    assert (repo.path / "README.md").read_text() == "# fixture\n"
+    assert [p.name for p in repo.path.iterdir()] == [".git"]
 
 
 def test_clone_code_repo_reports_full_head_commit_hash(
@@ -388,16 +388,27 @@ def test_clone_code_repo_raises_when_git_binary_is_not_on_path(
 # ---------------------------------------------------------------------------
 
 
-def test_cloned_code_repo_yields_repo_with_working_tree(
+def test_cloned_code_repo_yields_a_repo_on_disk(
     bare_repo_url: str,
 ) -> None:
     # Arrange
-    readme_exists: bool = False
+    url = bare_repo_url
     # Act
-    with cloned_code_repo(bare_repo_url, allow_local=True) as repo:
-        readme_exists = (repo.path / "README.md").exists()
+    with cloned_code_repo(url, allow_local=True) as repo:
+        on_disk = (repo.path / ".git").is_dir()
     # Assert
-    assert readme_exists is True
+    assert on_disk is True
+
+
+def test_clone_code_repo_refuses_a_repository_over_the_size_limit(
+    tmp_path: Path, bare_repo_url: str
+) -> None:
+    # Arrange
+    dest = tmp_path / "clone"
+    # Act
+    # Assert
+    with pytest.raises(GateFailure, match="repository is too large"):
+        clone_code_repo(bare_repo_url, dest, allow_local=True, max_bytes=1000)
 
 
 def test_cloned_code_repo_removes_tempdir_after_context_exit(

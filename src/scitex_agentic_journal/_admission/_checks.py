@@ -18,7 +18,14 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from scitex_agentic_journal._admission._proc import run, tail
+from scitex_agentic_journal._git_source import (
+    GitSourceError,
+    clone_source,
+    git_executable,
+    run_git,
+)
 from scitex_agentic_journal._netpolicy import (
+    GitTooOldError,
     OutboundBlockedError,
     git_source_policy,
 )
@@ -28,6 +35,8 @@ from scitex_agentic_journal._gate1._orcid import ORCID_PUB_API_BASE
 PASSED, FAILED, NOT_RUN = "passed", "failed", "not-run"
 LINT_TIMEOUT_S = 900.0
 GIT_TIMEOUT_S = 300.0
+#: History and working tree together; intake reads one commit and allows less.
+MAX_CHECKOUT_BYTES = 2 << 30
 RESEARCH_CONFIG = Path(".scitex") / "dev" / "config.yaml"
 
 
@@ -106,6 +115,7 @@ def checkout_repository(
     *,
     env: dict[str, str],
     allow_local: bool = False,
+    max_bytes: int = MAX_CHECKOUT_BYTES,
 ) -> tuple[dict[str, Any], Path | None]:
     """Clone the declared repository and check out the declared commit exactly.
 
@@ -113,24 +123,28 @@ def checkout_repository(
     operator-run local journals): a submission must never make the journal
     clone a path or ``file://`` repository from its own host. Git is pinned to
     the same protocols through ``GIT_ALLOW_PROTOCOL``, and ``--`` ends option
-    parsing so a URL can never be read as a git option.
+    parsing so a URL can never be read as a git option. Clone and checkout
+    together may write ``max_bytes``.
     """
     repo = manifest["repository"]
     url, commit = repo["url"], repo["commit"]
     tool = {"name": "git", "version": None}
-    try:
-        pin, git_env = git_source_policy(url, allow_local=allow_local)
-    except OutboundBlockedError as e:
+    def refused(reason: str) -> tuple[dict[str, Any], None]:
         return record(
             "repository",
             FAILED,
-            str(e),
+            reason,
             required=True,
             tool=tool,
             details={"url": url},
         ), None
-    env = {**env, **git_env}
+
     if dest.exists():
+        # Reused only for an address that would be cloned today.
+        try:
+            git_source_policy(url, allow_local=allow_local, git=git_executable(env))
+        except (OutboundBlockedError, GitTooOldError, GitSourceError) as e:
+            return refused(str(e))
         head = run(["git", "-C", str(dest), "rev-parse", "HEAD"], env=env, timeout_s=30)
         dirty = run(["git", "-C", str(dest), "status", "--porcelain"], env=env, timeout_s=60)
         if (
@@ -151,47 +165,43 @@ def checkout_repository(
         # start over rather than trust it.
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    clone = run(
-        ["git", *pin, "clone", "--quiet", "--no-checkout", "--", url, str(dest)],
-        env=env,
-        timeout_s=GIT_TIMEOUT_S,
-    )
-    if clone.returncode != 0:
-        shutil.rmtree(dest, ignore_errors=True)
-        why = "timed out" if clone.timed_out else tail(clone.stderr, 5)
-        return record(
-            "repository",
-            FAILED,
-            f"cannot clone {url} without credentials ({why}); private repositories "
-            "need the journal's host app (design §12.6)",
-            required=True,
-            tool=tool,
-            details={"url": url},
-        ), None
-    co = run(
-        [
-            "git",
-            "-C",
-            str(dest),
-            "-c",
-            "advice.detachedHead=false",
-            "checkout",
-            "--quiet",
-            commit,
-        ],
-        env=env,
-        timeout_s=GIT_TIMEOUT_S,
-    )
-    if co.returncode != 0:
-        shutil.rmtree(dest, ignore_errors=True)
-        return record(
-            "repository",
-            FAILED,
-            f"commit {commit} is not in {url}: {tail(co.stderr, 3)}",
-            required=True,
-            tool=tool,
-            details={"url": url},
-        ), None
+    try:
+        # All branches and tags: the declared commit may be on any of them.
+        env = clone_source(
+            url,
+            dest,
+            env=env,
+            timeout_s=GIT_TIMEOUT_S,
+            max_bytes=max_bytes,
+            allow_local=allow_local,
+        )
+    except (OutboundBlockedError, GitTooOldError) as e:
+        return refused(str(e))
+    except GitSourceError as e:
+        return refused(
+            f"cannot clone {url} without credentials ({e}); private repositories "
+            "need the journal's host app (design §12.6)"
+        )
+    try:
+        run_git(
+            [
+                "-C",
+                str(dest),
+                "-c",
+                "advice.detachedHead=false",
+                "checkout",
+                "--quiet",
+                "--no-recurse-submodules",
+                commit,
+                "--",
+            ],
+            dest,
+            env=env,
+            timeout_s=GIT_TIMEOUT_S,
+            max_bytes=max_bytes,
+        )
+    except GitSourceError as e:
+        return refused(f"cannot check out commit {commit} of {url}: {e}")
     return record(
         "repository",
         PASSED,
