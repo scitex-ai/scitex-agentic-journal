@@ -16,6 +16,7 @@ from scitex_agentic_journal._submit import Gate1Verdict, Submission, persist_ver
 def persisted(tmp_path):
     """Persist a synthetic verdict through the real producer, without probes."""
     bundle = tmp_path / "bundle"
+    bundle.mkdir()
     verdict = Gate1Verdict(
         submission=Submission(
             bundle_dir=bundle,
