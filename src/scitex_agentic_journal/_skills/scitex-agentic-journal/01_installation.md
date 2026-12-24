@@ -69,5 +69,5 @@ Optional environment variables (also documented in `.env.example`):
 
 | Variable | Purpose |
 |---|---|
-| `SCITEX_AGENTIC_JOURNAL_CONFIG` | Path to an alternate YAML config; defaults to `./config.yaml` → `~/.scitex/agentic-journal/config.yaml`. |
+| `SCITEX_AGENTIC_JOURNAL_HOME` | Folder of submissions and records; default `~/.scitex/agentic-journal`. |
 | `SCITEX_AGENTIC_JOURNAL_SKILLS_DEST` | Default destination for `scitex-agentic-journal skills install` (overrides `~/.claude/skills/scitex-agentic-journal/`). |

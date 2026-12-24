@@ -44,10 +44,10 @@ sub-package only exposes the standalone import path during alpha.
 ### Domain leaves (10–19)
 
 - [10_overview.md](10_overview.md) — what the package is, MVP loop, full pipeline, dependency direction
-- [11_submission-bundle.md](11_submission-bundle.md) — manuscript bundle shape (LaTeX + claims + Clew DAG + code repo + ORCID)
+- [11_submission-bundle.md](11_submission-bundle.md) — the folder and `bundle.yaml` that `submit` reads
 - [12_gate1-checks.md](12_gate1-checks.md) — structural checks (ORCID resolvable, code repo cloneable, Clew DAG present + ≥1 green claim)
 - [13_review-and-decision.md](13_review-and-decision.md) — gate-2 AI review (reproducibility, claim verify, novelty, methodology) + gate-3 editorial decision (accept / revise / reject)
-- [14_publish-handoff.md](14_publish-handoff.md) — gate-4 persistent ID (sandbox → Zenodo → JaLC) + hand-off to scitex-live-paper
+- [14_publish-handoff.md](14_publish-handoff.md) — gate-4 persistent ID (internal, Zenodo) + hand-off to scitex-live-paper
 - [15_python-api-detailed.md](15_python-api-detailed.md) — deeper Python-surface walk-through beyond 03_python-api.md
 - [16_demo-and-mounted-archive.md](16_demo-and-mounted-archive.md) — distinguish demo records, mounted archive context and provider integration
 - [17_contract-submission.md](17_contract-submission.md) — 0.2.0 contract path: bundle validate/submit, admission checks, preprint snapshot, review ingestion from any source
