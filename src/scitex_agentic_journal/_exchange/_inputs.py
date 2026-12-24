@@ -10,10 +10,12 @@ from __future__ import annotations
 import hashlib
 import shutil
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from ._documents import ANSWERS, REPORT, ExchangeError, load_document
+from ._project import copy_project
 
 LIVE_PAPER_FILES = ("claims.json", "evidence-report.json")
 #: What the reviewer must have written, by the kind of reading.
@@ -29,10 +31,11 @@ _TASKS = {
 
 @dataclass(frozen=True)
 class Reading:
-    """What was prepared: its ``kind`` and the sha256 of each file."""
+    """What was prepared: its ``kind``, the sha256 of each file, the code's commit."""
 
     kind: str
     files: dict[str, str]
+    commit: str | None = None
 
     @property
     def expected(self) -> tuple[str, ...]:
@@ -42,8 +45,9 @@ class Reading:
     def task(self) -> str:
         names = " and ".join(f"outputs/{name}" for name in self.expected)
         return (
-            f"{_TASKS[self.kind]} Write {names}, and run the check of your "
-            "instructions until it passes.\n"
+            f"{_TASKS[self.kind]} Work alone to the end; nobody will answer "
+            f"questions. Write {names}, and run the check of your instructions "
+            "until it passes.\n"
         )
 
 
@@ -79,12 +83,16 @@ def prepare_inputs(
     live_paper: Path | str | None = None,
     previous: Path | str | None = None,
     answers: Path | str | None = None,
+    project: Path | str | None = None,
+    accepted: Iterable[str] = (),
 ) -> Reading:
     """Write the folder ``out``, which must not exist, and say what is in it.
 
     ``live_paper`` is a Live Paper bundle; only its claims and evidence report
     are taken. With ``answers`` the reading judges those, so ``previous`` is
     needed too. Links are followed: ``out`` holds files only, readable by you.
+    Of ``project``, a git repository, the last commit is taken, and only if a
+    scan finds no secrets in it beyond those ``accepted``.
     """
     out = Path(out)
     if out.exists() or out.is_symlink():
@@ -116,9 +124,16 @@ def prepare_inputs(
             target.parent.mkdir(mode=0o700, exist_ok=True)
             shutil.copyfile(source, target)
             target.chmod(0o600)
-        files = {name: _sha256(folder / name) for name in sources}
+        commit = None
+        if project:
+            commit = copy_project(Path(project), folder / "project", accepted)
+        files = {
+            path.relative_to(folder).as_posix(): _sha256(path)
+            for path in sorted(folder.rglob("*"))
+            if path.is_file()
+        }
         folder.rename(out)
-    return Reading("check-answers" if answers else "review", files)
+    return Reading("check-answers" if answers else "review", files, commit)
 
 
 # EOF

@@ -188,8 +188,21 @@ def register_tickets_commands(main_group: click.Group) -> None:
         help="Report on the version before, or the file of prepare-round.",
     )
     @click.option("--answers", type=click.Path(exists=True, dir_okay=False), help="The authors' answers.")
+    @click.option(
+        "--project",
+        type=click.Path(exists=True, file_okay=False),
+        help="Git repository of the paper; its last commit is scanned and copied.",
+    )
+    @click.option(
+        "--accept-finding",
+        "accepted",
+        multiple=True,
+        help="A finding of the scan that a person has looked at, as path:rule:line.",
+    )
     @click.option("--task-file", type=click.Path(dir_okay=False), help="Also write the task for the agent here.")
-    def prepare_inputs(out, paper, supplement, live_paper, previous, answers, task_file):
+    def prepare_inputs(
+        out, paper, supplement, live_paper, previous, answers, project, accepted, task_file
+    ):
         """Write the folder OUT that a closed reviewer reads for PAPER.
 
         OUT must not exist. With --answers the reading judges the answers;
@@ -209,13 +222,19 @@ def register_tickets_commands(main_group: click.Group) -> None:
                 live_paper=live_paper,
                 previous=previous,
                 answers=answers,
+                project=project,
+                accepted=accepted,
             )
         except ex.ExchangeError as exc:
             raise click.ClickException(str(exc)) from exc
         if task_file:
             Path(task_file).write_text(reading.task, encoding="utf-8")
+        code = [name for name in reading.files if name.startswith("project/")]
         for name, digest in reading.files.items():
-            click.echo(f"{digest}  {name}")
+            if name not in code:
+                click.echo(f"{digest}  {name}")
+        if code:
+            click.echo(f"{reading.commit}  project/ ({len(code)} files)")
         click.echo(f"{reading.kind}: expects {', '.join(reading.expected)}")
 
     @tickets.command(name="validate-report")

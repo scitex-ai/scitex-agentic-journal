@@ -6,6 +6,9 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ### Added
 
+- `tickets prepare-inputs --project`: the last commit of the authors' repository, read
+  without running anything of it. Refused if gitleaks finds what looks like a secret; the
+  project cannot switch the scan off. Needs `gitleaks`.
 - `tickets prepare-inputs`: writes the folder a closed reviewer reads. Real files with
   fixed names, the task, and an early refusal of answers that do not fit the paper or the
   previous review.
