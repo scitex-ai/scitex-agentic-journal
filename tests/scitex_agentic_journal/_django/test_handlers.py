@@ -283,6 +283,43 @@ def test_submit_rejects_non_mapping_bundle_ok_false(_home: Path) -> None:
     assert json.loads(response.content)["ok"] is False
 
 
+def test_submit_rejects_non_mapping_bundle_without_server_path(_home: Path) -> None:
+    # Arrange
+    body = json.dumps({"bundle_yaml": "- just\n- a list\n"})
+    # Act
+    response = _client().post("/aj/submit/", data=body, content_type="application/json")
+    # Assert
+    assert str(_home) not in json.loads(response.content)["reason"]
+
+
+def test_submit_rejects_non_mapping_bundle_naming_the_manifest(_home: Path) -> None:
+    # Arrange
+    body = json.dumps({"bundle_yaml": "- just\n- a list\n"})
+    # Act
+    response = _client().post("/aj/submit/", data=body, content_type="application/json")
+    # Assert
+    assert json.loads(response.content)["reason"].startswith("manifest bundle.yaml ")
+
+
+def _raised(error: type[Exception], call) -> Exception:
+    """The exception ``call`` ends with; the test fails if it ends without one."""
+    with pytest.raises(error) as caught:
+        call()
+    return caught.value
+
+
+def test_public_reason_hides_stage_dir_of_a_missing_clew_marker(tmp_path: Path) -> None:
+    # Arrange
+    from scitex_agentic_journal._django.handlers import _public_reason
+    from scitex_agentic_journal._gate1 import GateFailure, verify_clew_dag
+
+    error = _raised(GateFailure, lambda: verify_clew_dag(tmp_path))
+    # Act
+    reason = _public_reason(error, tmp_path)
+    # Assert
+    assert "searched the bundle and immediate children" in reason
+
+
 def test_submit_rejects_absolute_clew_path_status(_home: Path) -> None:
     # Arrange
     _home

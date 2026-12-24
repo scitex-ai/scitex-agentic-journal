@@ -13,10 +13,15 @@ Gate-1 is structural: no AI, only checks that the submission can be reviewed.
 | Check | Function | Passes when |
 |---|---|---|
 | ORCID | `verify_orcid(orcid_id)` | the iD has a valid checksum and resolves at `pub.orcid.org` |
-| Code repository | `cloned_code_repo(url)` | a shallow `git clone` works without credentials; the clone is deleted afterwards |
+| Code repository | `cloned_code_repo(url)` | a shallow `git clone` of the public address works; the clone is deleted afterwards |
 | Clew DAG | `verify_clew_dag(bundle_root)` | the folder holds a Clew project and `clew dag --claims --json` verifies at least one run |
 
 Author code is cloned but never executed.
+
+The code repository must be a public `https://` address without credentials and
+without a port. The clone is limited to 60 s and 512 MB, checks out no files and
+follows no redirect; it needs git 2.37 or newer. On a journal you run yourself,
+`submit --allow-local-repositories` also accepts paths and `file://`.
 
 ## CLI
 
