@@ -6,6 +6,8 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ### Added
 
+- `tickets export-reviewer`: the paper reviewer as plain files for an agent runner. Role,
+  procedure, two sets of criteria, the form of the report, and its own checks.
 - `tickets prepare-inputs --project`: the last commit of the authors' repository, read
   without running anything of it. Refused if gitleaks finds what looks like a secret; the
   project cannot switch the scan off. Needs `gitleaks`.

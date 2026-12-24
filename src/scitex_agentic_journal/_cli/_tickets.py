@@ -13,6 +13,7 @@ from pathlib import Path
 import click
 
 from scitex_agentic_journal import _exchange as ex
+from scitex_agentic_journal import _reviewer
 
 
 def _connection(command):
@@ -172,6 +173,47 @@ def register_tickets_commands(main_group: click.Group) -> None:
             encoding="utf-8",
         )
         click.echo(f"{len(rows)} tickets written to {out}")
+
+    @tickets.command(name="export-reviewer")
+    @click.argument("out", type=click.Path())
+    @click.option(
+        "--criteria",
+        default=_reviewer.DEFAULT_CRITERIA,
+        show_default=True,
+        type=click.Choice(_reviewer.list_criteria()),
+        help="What the paper is judged by.",
+    )
+    @click.option(
+        "--language",
+        default=_reviewer.DEFAULT_LANGUAGE,
+        show_default=True,
+        help="Language of the report for people.",
+    )
+    @click.option("--dry-run", is_flag=True, help="Show the files and write nothing.")
+    @click.option("--yes", "-y", "assume_yes", is_flag=True, help="Write the files.")
+    def export_reviewer(out, criteria, language, dry_run, assume_yes):
+        """Write the reviewer agent to the new folder OUT: role, criteria, checks.
+
+        Plain files for the agent runner of your choice. Use it only for papers
+        whose authors asked for the review.
+
+        Example:
+
+          $ scitex-agentic-journal tickets export-reviewer paper-reviewer --criteria nature --yes
+        """
+        try:
+            files = _reviewer.export_reviewer(
+                out,
+                criteria=criteria,
+                language=language,
+                dry_run=dry_run or not assume_yes,
+            )
+        except _reviewer.ReviewerError as exc:
+            raise click.ClickException(str(exc)) from exc
+        for name in files:
+            click.echo(name)
+        if not dry_run and not assume_yes:
+            raise click.ClickException("nothing was written; add --yes to write")
 
     @tickets.command(name="prepare-inputs")
     @click.argument("out", type=click.Path())
