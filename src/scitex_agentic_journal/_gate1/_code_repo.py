@@ -148,14 +148,16 @@ def clone_code_repo(
             check="code_repo",
             reason="git clone timed out",
             detail=(
-                f"timeout after {timeout_s:.1f}s cloning {url} -> {destination}"
+                f"timeout after {timeout_s:.1f}s cloning {url}"
             ),
         ) from exc
 
     if completed.returncode != 0:
         if destination.exists():
             shutil.rmtree(destination, ignore_errors=True)
+        # git names the temporary clone directory; it means nothing to an author.
         stderr = (completed.stderr or "").strip()
+        stderr = stderr.replace(str(destination), "the clone directory")
         raise GateFailure(
             check="code_repo",
             reason="git clone failed",
@@ -213,10 +215,12 @@ def _read_head(repo_path: Path, *, url: str) -> tuple[str, str]:
             timeout=10.0,
         ).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        why = str(getattr(exc, "stderr", None) or "").strip() or type(exc).__name__
         raise GateFailure(
             check="code_repo",
             reason="cloned repo has no readable HEAD",
-            detail=f"git log failed in {repo_path} (url={url}): {exc}",
+            detail=f"git log failed for {url}: "
+            + why.replace(str(repo_path), "the clone directory"),
         ) from exc
     lines = out.splitlines()
     if not lines or len(lines[0]) != 40:

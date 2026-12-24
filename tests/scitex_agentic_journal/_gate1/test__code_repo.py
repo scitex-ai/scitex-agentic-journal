@@ -164,6 +164,20 @@ def test_clone_code_repo_leaves_pre_existing_destination_untouched(
 # ---------------------------------------------------------------------------
 
 
+def test_clone_code_repo_failure_does_not_name_the_clone_directory(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    blocked = tmp_path / "a-file"
+    blocked.write_text("")
+    dest = blocked / "clone"
+    # Act
+    with pytest.raises(GateFailure) as caught:
+        clone_code_repo("https://example.invalid/x.git", dest)
+    # Assert
+    assert str(dest) not in str(caught.value)
+
+
 def test_clone_code_repo_returns_cloned_repo_instance(
     tmp_path: Path, bare_repo_url: str
 ) -> None:

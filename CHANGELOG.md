@@ -4,6 +4,11 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Web intake answers a refused bundle with paths relative to the bundle. The reason named
+  the server's own staging and clone directories.
+
 ## [0.6.0] — 2026-12-24
 
 ### Added
