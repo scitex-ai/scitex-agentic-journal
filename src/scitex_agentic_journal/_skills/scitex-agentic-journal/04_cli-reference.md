@@ -87,13 +87,13 @@ identically from a checkout (`pip install -e .`) and from a wheel.
 ## `mcp` group
 
 ```bash
-scitex-agentic-journal mcp list-tools            # report the currently empty implemented-tool list
+scitex-agentic-journal mcp list-tools            # the tools that are served
 scitex-agentic-journal mcp list-tools --json
 ```
 
-The CLI returns `{"tools": []}` without requiring FastMCP. The separate
-Python catalogue contains proposed operations, and the prototype server
-registers only `NotImplementedError` handlers. There is no MCP launch CLI.
+The list needs the `[mcp]` extra and holds `aj_get_submission`, which reads one
+submission of the local archive. Planned tools are not listed. There is no MCP
+launch CLI.
 See [31_mcp-and-agents.md](31_mcp-and-agents.md).
 
 ## Python API discovery

@@ -4,6 +4,17 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- MCP tool `aj_get_submission` and Python function `get_submission`: read the summary of
+  one submission in the local archive, as the web detail view does. The server's operator
+  chooses the archive; a client gives only the id. Needs `fastmcp>=2.14.0`.
+
+### Changed
+
+- `mcp list-tools` lists what the server really offers. The server no longer registers the
+  fourteen planned tools, which only raised `NotImplementedError`.
+
 ## [0.6.0] — 2026-12-24
 
 ### Added
