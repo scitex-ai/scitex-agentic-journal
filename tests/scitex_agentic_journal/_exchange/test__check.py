@@ -216,7 +216,7 @@ def test_the_command_says_why_it_could_not_check(tmp_path):
     review.write_text('{"format": "paper-review/0.2", "findings": []}')
     # Act
     result = CliRunner().invoke(
-        main, ["tickets", "check-report", str(review), str(paper)]
+        main, ["tickets", "validate-report", str(review), str(paper)]
     )
     # Assert
     assert (result.exit_code, "no text could be read" in result.output) == (1, True)

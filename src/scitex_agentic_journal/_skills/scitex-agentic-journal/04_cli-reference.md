@@ -44,8 +44,8 @@ commands carry them to the Hub's review tickets and back.
 
 ```bash
 scitex-agentic-journal tickets prepare-inputs inputs paper.pdf --supplement supplement.pdf --task-file task.md
-scitex-agentic-journal tickets check-report   report.json paper.pdf supplement.pdf
-scitex-agentic-journal tickets check-verdicts verdicts.json answers.json previous-review.json paper.pdf
+scitex-agentic-journal tickets validate-report report.json paper.pdf supplement.pdf
+scitex-agentic-journal tickets validate-verdicts verdicts.json answers.json previous-review.json paper.pdf
 C="--hub https://hub.example --project owner/paper"
 scitex-agentic-journal tickets open-findings report.json   $C --key-file reviewer.key --dry-run
 scitex-agentic-journal tickets post-answers  answers.json  $C --key-file author.key --yes
@@ -56,7 +56,7 @@ scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewe
 
 - Formats: `paper-review/0.2`, `paper-review-answers/0.1`, `paper-review-verdicts/0.1`.
 - `prepare-inputs` writes the folder a closed reviewer reads, for example with `sac sandbox exec-agent --input`. It refuses answers about another version of the paper and answers that leave a finding out.
-- The two `check-` commands need no Hub. They check the form, the paper's SHA-256 and that every quote is in the PDFs (needs `pdftotext`); exit 1 lists what is wrong. They do not say whether a finding is right.
+- The two `validate-` commands need no Hub. They check the form, the paper's SHA-256 and that every quote is in the PDFs (needs `pdftotext`); exit 1 lists what is wrong. They do not say whether a finding is right.
 - Each key needs the scopes `hub:reviews:write`, `hub:review-replies:write` and `hub:users:read`.
 - Only the account that opened a ticket can post a verdict on it. `resolved` and `withdrawn` close it.
 - After two rounds without agreement the ticket says "Needs a person" and stays open.

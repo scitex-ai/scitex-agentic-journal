@@ -9,7 +9,7 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 - `tickets prepare-inputs`: writes the folder a closed reviewer reads. Real files with
   fixed names, the task, and an early refusal of answers that do not fit the paper or the
   previous review.
-- `tickets check-report` and `tickets check-verdicts`: hold a reviewer's file against the
+- `tickets validate-report` and `tickets validate-verdicts`: hold a reviewer's file against the
   paper before anything is posted. Form, version of the paper, one verdict for each
   finding, and every quote is really in the PDFs. Needs `pdftotext` (poppler).
 

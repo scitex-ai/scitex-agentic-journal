@@ -218,11 +218,11 @@ def register_tickets_commands(main_group: click.Group) -> None:
             click.echo(f"{digest}  {name}")
         click.echo(f"{reading.kind}: expects {', '.join(reading.expected)}")
 
-    @tickets.command(name="check-report")
+    @tickets.command(name="validate-report")
     @click.argument("report", type=click.Path(exists=True, dir_okay=False))
     @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
     @click.argument("more", nargs=-1, type=click.Path(exists=True, dir_okay=False))
-    def check_report(report, paper, more):
+    def validate_report(report, paper, more):
         """Check a review REPORT against PAPER: form, version, every quote.
 
         MORE are further PDFs the reviewer read, such as the supplement. This
@@ -230,7 +230,7 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
         Example:
 
-          $ scitex-agentic-journal tickets check-report report.json paper.pdf supplement.pdf
+          $ scitex-agentic-journal tickets validate-report report.json paper.pdf supplement.pdf
         """
         try:
             data = ex.load_document(report, ex.REPORT)
@@ -239,13 +239,13 @@ def register_tickets_commands(main_group: click.Group) -> None:
             raise click.ClickException(str(exc)) from exc
         _report(problems)
 
-    @tickets.command(name="check-verdicts")
+    @tickets.command(name="validate-verdicts")
     @click.argument("verdicts", type=click.Path(exists=True, dir_okay=False))
     @click.argument("answers", type=click.Path(exists=True, dir_okay=False))
     @click.argument("previous", type=click.Path(exists=True, dir_okay=False))
     @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
     @click.argument("more", nargs=-1, type=click.Path(exists=True, dir_okay=False))
-    def check_verdicts(verdicts, answers, previous, paper, more):
+    def validate_verdicts(verdicts, answers, previous, paper, more):
         """Check VERDICTS on the authors' ANSWERS to the PREVIOUS review.
 
         One verdict for each finding, about this version of PAPER, and every
@@ -253,7 +253,7 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
         Example:
 
-          $ scitex-agentic-journal tickets check-verdicts verdicts.json answers.json \\
+          $ scitex-agentic-journal tickets validate-verdicts verdicts.json answers.json \\
               previous-review.json paper.pdf supplement.pdf
         """
         try:

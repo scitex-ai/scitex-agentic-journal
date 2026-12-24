@@ -97,18 +97,28 @@ def test_answers_make_it_a_check_of_answers(desk):
         (review("F1"), answers("F1", sha="0" * 64), "another version"),
         (review("F1", "F2"), answers("F1"), "no answer to F2"),
         (review("F1"), answers("F1", "F9"), "not in the previous review: F9"),
-        (None, answers("F1"), "need the previous review"),
     ],
 )
 def test_answers_that_do_not_fit_are_refused(desk, previous, answered, reason):
     # Arrange
-    given = {"answers": put(desk, "ours.json", answered)}
-    if previous:
-        given["previous"] = put(desk, "before.json", previous)
+    given = {
+        "previous": put(desk, "before.json", previous),
+        "answers": put(desk, "ours.json", answered),
+    }
     # Act
     prepare = lambda: prepare_inputs(desk / "inputs", desk / "ours.pdf", **given)
     # Assert
     with pytest.raises(ExchangeError, match=reason):
+        prepare()
+
+
+def test_answers_without_the_previous_review_are_refused(desk):
+    # Arrange
+    given = put(desk, "ours.json", answers("F1"))
+    # Act
+    prepare = lambda: prepare_inputs(desk / "inputs", desk / "ours.pdf", answers=given)
+    # Assert
+    with pytest.raises(ExchangeError, match="need the previous review"):
         prepare()
 
 
