@@ -12,6 +12,7 @@ Two kinds live here:
 
 from __future__ import annotations
 
+from scitex_agentic_journal._contracts._graphs import inline_shared_graphs
 from scitex_agentic_journal._contracts._load import (
     ContractError,
     journal_schema,
@@ -22,6 +23,7 @@ from scitex_agentic_journal._contracts._load import (
 
 __all__ = [
     "ContractError",
+    "inline_shared_graphs",
     "journal_schema",
     "validate",
     "vendored_entry",

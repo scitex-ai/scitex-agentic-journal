@@ -4,6 +4,16 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A bundle made with current scitex-clew and scitex-live-paper validates again. Since
+  evidence-report 1.5.0 a graph shared by many claims is written once and named by
+  `ref`; the journal compared the reference with the packet's whole graph and refused
+  every claim. The report's graphs are now resolved first, and an unknown `ref` is a
+  finding (`evidence-report-graph`). Contracts vendored from scitex-live-paper 0.5.66:
+  evidence-report 1.6.0, review-packet 1.5.0.
+- A finding quotes at most 200 characters of a value, not a claim's whole graph.
+
 ## [0.5.0] — 2026-12-24
 
 ### Changed

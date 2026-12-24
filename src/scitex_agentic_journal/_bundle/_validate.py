@@ -24,6 +24,7 @@ from typing import Any
 
 from scitex_agentic_journal._contracts import (
     ContractError,
+    inline_shared_graphs,
     journal_schema,
     validate,
     vendored_entry,
@@ -42,6 +43,8 @@ LIVE_PAPER = "scitex-live-paper"
 PACKET_SCHEMA_FILE = "review-packet.schema.json"
 REPORT_SCHEMA_FILE = "evidence-report.schema.json"
 SUPPORTED = "supported"
+#: Longest value quoted in a finding; a claim's graph can hold hundreds of files.
+QUOTE_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -236,6 +239,11 @@ def _contains(packet_value: Any, report_value: Any) -> bool:
     return packet_value == report_value
 
 
+def _quoted(value: Any) -> str:
+    text = repr(value)
+    return text if len(text) <= QUOTE_LIMIT else f"{text[:QUOTE_LIMIT]}... (cut)"
+
+
 def _check_consistency(
     result: BundleValidation,
     manifest: dict[str, Any],
@@ -278,7 +286,8 @@ def _check_consistency(
                 code = "packet-report-state" if key == "state" else "packet-report-field"
                 result.add(
                     code,
-                    f"claim {cid}: packet {key} {entry[key]!r} != report {value!r}",
+                    f"claim {cid}: packet {key} {_quoted(entry[key])} != "
+                    f"report {_quoted(value)}",
                     PACKET_JSON,
                 )
         should_inspect = claim.get("state") != SUPPORTED
@@ -325,6 +334,13 @@ def validate_bundle(bundle_dir: Path | str) -> BundleValidation:
         before = len(result.findings)
         _check_report(result, report)
         contract_ok = len(result.findings) == before
+        if contract_ok:
+            # Packets and later stages read each claim's whole graph.
+            report, errors = inline_shared_graphs(report)
+            result.evidence_report = report
+            for err in errors:
+                result.add("evidence-report-graph", err, EVIDENCE_REPORT)
+            contract_ok = not errors
     packet = _load_json(result, PACKET_JSON)
     if isinstance(packet, dict):
         result.review_packet = packet
