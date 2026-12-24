@@ -5,13 +5,14 @@ later verdicts (``paper-review-verdicts/0.1``). The authors write answers
 (``paper-review-answers/0.1``). This package turns those files into review
 tickets, replies and closed tickets on a SciTeX Hub, and back into files.
 
-``_plan`` decides what to post, as plain data; ``_hub`` talks to the Hub;
+``_check`` holds a reviewer's file against the paper; ``_plan`` decides what to post, as plain data; ``_hub`` talks to the Hub;
 ``_apply`` carries a plan out. Posting the same file twice posts nothing new.
 """
 
 from __future__ import annotations
 
 from ._apply import apply
+from ._check import read_paper, report_problems, verdict_problems
 from ._documents import (
     ANSWERS,
     REPORT,
@@ -39,6 +40,9 @@ __all__ = [
     "plan_findings",
     "plan_verdicts",
     "read_key",
+    "read_paper",
+    "report_problems",
+    "verdict_problems",
 ]
 
 # EOF

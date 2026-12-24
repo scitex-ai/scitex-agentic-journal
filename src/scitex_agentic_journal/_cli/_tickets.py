@@ -51,6 +51,14 @@ def _show(action) -> str:
     return f"--- {action.finding}: reply on {action.ticket}{commit}{end}\n{action.body}"
 
 
+def _report(problems: list[str]) -> None:
+    for problem in problems:
+        click.echo(problem)
+    if problems:
+        raise click.ClickException(f"{len(problems)} problem(s)")
+    click.echo("passed")
+
+
 def _run(hub, plan, *, dry_run: bool, assume_yes: bool) -> None:
     for action in plan:
         click.echo(_show(action))
@@ -164,6 +172,55 @@ def register_tickets_commands(main_group: click.Group) -> None:
             encoding="utf-8",
         )
         click.echo(f"{len(rows)} tickets written to {out}")
+
+    @tickets.command(name="check-report")
+    @click.argument("report", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("more", nargs=-1, type=click.Path(exists=True, dir_okay=False))
+    def check_report(report, paper, more):
+        """Check a review REPORT against PAPER: form, version, every quote.
+
+        MORE are further PDFs the reviewer read, such as the supplement. This
+        does not say whether a finding is right. Nothing is posted.
+
+        Example:
+
+          $ scitex-agentic-journal tickets check-report report.json paper.pdf supplement.pdf
+        """
+        try:
+            data = ex.load_document(report, ex.REPORT)
+            problems = ex.report_problems(data, *ex.read_paper(paper, *more))
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        _report(problems)
+
+    @tickets.command(name="check-verdicts")
+    @click.argument("verdicts", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("answers", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("previous", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("more", nargs=-1, type=click.Path(exists=True, dir_okay=False))
+    def check_verdicts(verdicts, answers, previous, paper, more):
+        """Check VERDICTS on the authors' ANSWERS to the PREVIOUS review.
+
+        One verdict for each finding, about this version of PAPER, and every
+        quote is in it. Nothing is posted.
+
+        Example:
+
+          $ scitex-agentic-journal tickets check-verdicts verdicts.json answers.json \\
+              previous-review.json paper.pdf supplement.pdf
+        """
+        try:
+            problems = ex.verdict_problems(
+                ex.load_document(verdicts, ex.VERDICTS),
+                ex.load_document(answers, ex.ANSWERS),
+                ex.load_document(previous, ex.REPORT),
+                *ex.read_paper(paper, *more),
+            )
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        _report(problems)
 
     @tickets.command(name="prepare-round")
     @click.argument("previous", type=click.Path(exists=True, dir_okay=False))
