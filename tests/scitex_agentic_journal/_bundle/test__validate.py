@@ -235,3 +235,47 @@ def test_fifo_in_a_bundle_is_refused(bundle):
     codes = _codes(bundle)
     # Assert
     assert "special-file" in codes
+
+
+def _share_first_graph(ref):
+    """Write the first graph once and name it by ``ref`` (report 1.5.0)."""
+
+    def mutate(report):
+        claim = next(c for c in report["claims"] if c.get("graph"))
+        report["schema_version"] = "1.6.0"
+        report["graphs"] = {"shared": claim["graph"]}
+        claim["graph"] = {"ref": ref, "nodes": [], "edges": []}
+
+    return mutate
+
+
+def test_a_report_that_shares_a_graph_agrees_with_its_packet(bundle):
+    # Arrange
+    _rewrite_listed(bundle, "evidence-report.json", _share_first_graph("shared"))
+    # Act
+    findings = validate_bundle(bundle).findings
+    # Assert
+    assert findings == []
+
+
+def test_a_graph_reference_to_nothing_is_refused(bundle):
+    # Arrange
+    _rewrite_listed(bundle, "evidence-report.json", _share_first_graph("elsewhere"))
+    # Act
+    codes = _codes(bundle)
+    # Assert
+    assert codes == {"evidence-report-graph"}
+
+
+def test_a_finding_does_not_quote_a_whole_graph(bundle):
+    # Arrange
+    def relabel(packet):
+        entries = packet["needs_inspection"] + packet["supported"]
+        graph = next(e["graph"] for e in entries if e.get("graph"))
+        graph["nodes"][0]["label"] = "y" * 5_000
+
+    _rewrite_listed(bundle, "review-packet/review.json", relabel)
+    # Act
+    longest = max(len(f.message) for f in validate_bundle(bundle).findings)
+    # Assert
+    assert longest < 600
