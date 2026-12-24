@@ -20,6 +20,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+#: Stands where a file has its size, so that a link never hashes like a file.
+_LINK_MARK = (1 << 64) - 1
+
 _SUBMISSION_ID_RE = re.compile(r"^aj-[0-9a-f]{16}$")
 
 
@@ -75,6 +78,55 @@ def file_sha256(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def tree_sha256(root: Path) -> str:
+    """sha256 over the names and contents of all files below ``root``.
+
+    A link to something inside ``root`` counts by where it points. A link that
+    leaves ``root`` raises :class:`RecordError`: what it shows can change without
+    any change below ``root``.
+    """
+    root = Path(root)
+    if not root.is_dir():
+        raise RecordError(f"the folder {root} is missing")
+    base = root.resolve()
+    digest = hashlib.sha256()
+
+    def add_name(path: Path, size: int) -> None:
+        name = os.fsencode(path.relative_to(root).as_posix())
+        digest.update(len(name).to_bytes(8, "big"))
+        digest.update(name)
+        digest.update(size.to_bytes(8, "big"))
+
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            if not path.resolve().is_relative_to(base):
+                raise RecordError(
+                    f"{path} is a link to something outside {root}; "
+                    "put the file itself into the folder"
+                )
+            target = os.fsencode(os.readlink(path))
+            add_name(path, _LINK_MARK)
+            digest.update(len(target).to_bytes(8, "big"))
+            digest.update(target)
+        elif path.is_file():
+            add_name(path, path.stat().st_size)
+            with path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+    return digest.hexdigest()
+
+
+def submission_sha256(bundle_dir: Path, project_dir: Path | None = None) -> str:
+    """sha256 over the paper folder, and over a Clew project outside it."""
+    bundle = Path(bundle_dir).resolve()
+    digest = tree_sha256(bundle)
+    if project_dir is not None:
+        project = Path(project_dir).resolve()
+        if not project.is_relative_to(bundle):
+            digest = sha256_hex(canonical_json([digest, tree_sha256(project)]))
+    return digest
 
 
 def utcnow_iso(now: datetime | None = None) -> str:

@@ -16,6 +16,9 @@ TIMEOUT_S = 30
 PAGE = 200
 #: Seconds to wait before each further try while the Hub restarts.
 WAITS_S = (2, 5, 15, 30)
+#: The longest wait a busy Hub (429) may ask for; a longer one is reported instead.
+MAX_WAIT_S = 120
+_BUSY = 429
 _RESTARTING = {502, 503}
 _LOCAL = {"localhost", "127.0.0.1", "::1"}
 
@@ -29,6 +32,12 @@ def read_key(path) -> str:
     if not key:
         raise ExchangeError(f"{file} is empty")
     return key
+
+
+def _asked_wait(answer) -> int:
+    """The seconds in ``Retry-After``; 0 when the Hub names none."""
+    value = answer.headers.get("Retry-After", "").strip()
+    return int(value) if value.isdecimal() else 0
 
 
 class HubTickets:
@@ -66,8 +75,12 @@ class HubTickets:
                 )
             except requests.RequestException as exc:
                 raise ExchangeError(f"{method} {path}: {type(exc).__name__}") from None
-            if answer.status_code not in _RESTARTING or wait is None:
+            if answer.status_code not in {_BUSY, *_RESTARTING} or wait is None:
                 break
+            if answer.status_code == _BUSY:
+                wait = max(wait, _asked_wait(answer))
+                if wait > MAX_WAIT_S:
+                    break
             time.sleep(wait)
         try:
             data = answer.json()
@@ -76,6 +89,9 @@ class HubTickets:
         if not answer.ok or "data" not in data:
             code = data.get("code") or "no code"
             detail = data.get("detail") or data.get("title") or ""
+            if answer.status_code == _BUSY:
+                asked = _asked_wait(answer)
+                detail += f" (try again in {asked} s)" if asked else " (try again later)"
             raise HubRefusal(f"{method} {path}: {answer.status_code} {code} {detail}", code)
         return data
 
