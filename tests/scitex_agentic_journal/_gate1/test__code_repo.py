@@ -227,6 +227,20 @@ def test_clone_code_repo_ignores_the_git_settings_of_the_server(
 # ---------------------------------------------------------------------------
 
 
+def test_clone_code_repo_failure_does_not_name_the_clone_directory(
+    tmp_path: Path, bare_repo_url: str
+) -> None:
+    # Arrange
+    blocked = tmp_path / "a-file"
+    blocked.write_text("")
+    dest = blocked / "clone"
+    # Act
+    with pytest.raises(GateFailure) as caught:
+        clone_code_repo(bare_repo_url, dest, allow_local=True)
+    # Assert
+    assert str(dest) not in str(caught.value)
+
+
 def test_clone_code_repo_returns_cloned_repo_instance(
     tmp_path: Path, bare_repo_url: str
 ) -> None:

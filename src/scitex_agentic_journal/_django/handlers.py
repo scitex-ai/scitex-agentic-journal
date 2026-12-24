@@ -118,6 +118,18 @@ def _reject(message: str, status: int) -> JsonResponse:
     return JsonResponse({"ok": False, "reason": message}, status=status)
 
 
+def _public_reason(message: object, stage_dir: Path) -> str:
+    """Return ``message`` with paths as the author knows them.
+
+    The staged copy lives in a server directory with a random name. The author
+    never saw it and must not: paths are shown relative to the bundle.
+    """
+    text = str(message)
+    for root in sorted({str(stage_dir), str(stage_dir.resolve())}, key=len, reverse=True):
+        text = text.replace(f"{root}/", "").replace(root, "the bundle")
+    return text
+
+
 def _stage_upload(
     bundle_yaml: str, files: dict, *, home=None
 ) -> tuple[Path, Path, str]:
@@ -201,7 +213,8 @@ def submit(request: HttpRequest) -> JsonResponse:
     * ``400`` on invalid JSON, missing/oversize ``bundle_yaml``,
       malformed ``files``, or a legacy ``bundle_dir`` path.
     * ``422`` when the staged bundle fails to load or Gate-1 rejects
-      it (``reason`` mirrors the CLI's single-line failure message).
+      it (``reason`` mirrors the CLI's single-line failure message, with
+      paths relative to the bundle).
 
     Mounted requests require authentication and a configured host user-home
     provider. CSRF is enforced by the host middleware; no exemption is used.
@@ -283,7 +296,7 @@ def submit(request: HttpRequest) -> JsonResponse:
         try:
             submission = load_submission(stage_dir)
         except SubmissionLoadError as exc:
-            return _reject(str(exc), 422)
+            return _reject(_public_reason(exc, stage_dir), 422)
         if submission.clew_project_dir.resolve() != stage_dir.resolve() and (
             stage_dir.resolve() not in submission.clew_project_dir.resolve().parents
         ):
@@ -295,7 +308,7 @@ def submit(request: HttpRequest) -> JsonResponse:
         try:
             verdict = run_gate1(submission)
         except Gate1Failure as exc:
-            payload: dict[str, object] = {"ok": False, "reason": str(exc.wrapped)}
+            payload: dict[str, object] = {"ok": False, "reason": _public_reason(exc.wrapped, stage_dir)}
             if exc.check:
                 payload["check"] = exc.check
             return JsonResponse(payload, status=422)
