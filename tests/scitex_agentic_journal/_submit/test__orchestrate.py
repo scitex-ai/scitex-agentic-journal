@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from scitex_agentic_journal._submit import (
     Submission,
     run_gate1,
 )
+from scitex_agentic_journal._submit._orchestrate import _run_code_repo
 
 
 def _submission(
@@ -100,6 +102,48 @@ def test_run_gate1_failure_message_renders_canonical_gate_1_fail_line(
     assert captured is not None and str(captured.wrapped).startswith(
         "GATE-1 FAIL [orcid]"
     )
+
+
+# ---------------------------------------------------------------------------
+# Repository step of the web intake: the same addresses as admission.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def local_repo(tmp_path: Path) -> Path:
+    """A throwaway repository with one commit."""
+    repo = tmp_path / "local-repo"
+    git = ["git", "-c", "user.name=fixture", "-c", "user.email=f@example.invalid"]
+    subprocess.run([*git, "init", "-q", str(repo)], check=True, capture_output=True)
+    subprocess.run(
+        [*git, "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "local subject"],
+        check=True,
+        capture_output=True,
+    )
+    return repo
+
+
+@pytest.mark.parametrize("prefix", ["", "file://"])
+def test_repository_step_refuses_a_repository_on_this_machine(
+    local_repo: Path, tmp_path: Path, prefix: str
+) -> None:
+    # Arrange
+    submission = _submission(tmp_path, code_repo_url=f"{prefix}{local_repo}")
+    # Act
+    # Assert
+    with pytest.raises(Gate1Failure):
+        _run_code_repo(submission)
+
+
+def test_repository_step_reads_a_local_repository_when_the_operator_allows_it(
+    local_repo: Path, tmp_path: Path
+) -> None:
+    # Arrange
+    submission = _submission(tmp_path, code_repo_url=str(local_repo))
+    # Act
+    _, subject = _run_code_repo(submission, allow_local=True)
+    # Assert
+    assert subject == "local subject"
 
 
 # ---------------------------------------------------------------------------

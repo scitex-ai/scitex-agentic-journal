@@ -20,8 +20,7 @@ from typing import Any, Protocol
 from scitex_agentic_journal._admission._proc import run, tail
 from scitex_agentic_journal._netpolicy import (
     OutboundBlockedError,
-    git_pin_args,
-    vet_https_url,
+    git_source_policy,
 )
 from scitex_agentic_journal._gate1 import GateFailure, verify_orcid
 from scitex_agentic_journal._gate1._orcid import ORCID_PUB_API_BASE
@@ -119,32 +118,18 @@ def checkout_repository(
     repo = manifest["repository"]
     url, commit = repo["url"], repo["commit"]
     tool = {"name": "git", "version": None}
-    if not (url.startswith("https://") or allow_local):
+    try:
+        pin, git_env = git_source_policy(url, allow_local=allow_local)
+    except OutboundBlockedError as e:
         return record(
             "repository",
             FAILED,
-            f"repository url {url!r} is not https://; only public https "
-            "repositories are accepted",
+            str(e),
             required=True,
             tool=tool,
             details={"url": url},
         ), None
-    env = {**env, "GIT_ALLOW_PROTOCOL": "https:file" if allow_local else "https"}
-    pin: list[str] = []
-    if url.startswith("https://"):
-        # Resolve-then-connect: refuse private/loopback/link-local targets
-        # and pin git to the vetted address (no redirects, no rebinding).
-        try:
-            pin = git_pin_args(vet_https_url(url))
-        except OutboundBlockedError as e:
-            return record(
-                "repository",
-                FAILED,
-                str(e),
-                required=True,
-                tool=tool,
-                details={"url": url},
-            ), None
+    env = {**env, **git_env}
     if dest.exists():
         head = run(["git", "-C", str(dest), "rev-parse", "HEAD"], env=env, timeout_s=30)
         dirty = run(["git", "-C", str(dest), "status", "--porcelain"], env=env, timeout_s=60)

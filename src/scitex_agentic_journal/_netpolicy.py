@@ -53,7 +53,7 @@ def resolve_public(host: str, port: int) -> str:
     """Resolve ``host`` and return one address, refusing any non-public answer."""
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as e:
+    except (socket.gaierror, UnicodeError) as e:
         raise OutboundBlockedError(f"cannot resolve {host!r}: {e}") from e
     addresses = sorted({info[4][0] for info in infos})
     if not addresses:
@@ -69,12 +69,16 @@ def resolve_public(host: str, port: int) -> str:
 
 def vet_https_url(url: str) -> VettedTarget:
     """Check an ``https://`` URL against the policy and return the pinned target."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        given_port = parts.port
+    except ValueError as e:
+        raise OutboundBlockedError(f"{url!r} is not a valid URL: {e}") from e
     if parts.scheme != "https" or not parts.hostname:
         raise OutboundBlockedError(f"{url!r} is not an https:// URL with a host")
     if parts.username or parts.password:
         raise OutboundBlockedError(f"{url!r} embeds credentials")
-    port = parts.port or 443
+    port = given_port or 443
     return VettedTarget(parts.hostname, port, resolve_public(parts.hostname, port))
 
 
@@ -87,3 +91,25 @@ def git_pin_args(target: VettedTarget) -> list[str]:
         "-c",
         "http.followRedirects=false",
     ]
+
+
+def git_source_policy(
+    url: str, *, allow_local: bool = False
+) -> tuple[list[str], dict[str, str]]:
+    """``git`` arguments and environment for cloning a submitted ``url``.
+
+    The one check before any clone of a submitted repository. Only
+    ``https://`` URLs that pass :func:`vet_https_url` are accepted.
+    ``allow_local`` (tests, operator-run local journals) also admits paths and
+    ``file://``; an ``https://`` URL is checked all the same.
+    """
+    if url.startswith("https://"):
+        pin = git_pin_args(vet_https_url(url))
+    elif allow_local:
+        pin = []
+    else:
+        raise OutboundBlockedError(
+            f"repository url {url!r} is not https://; only public https "
+            "repositories are accepted"
+        )
+    return pin, {"GIT_ALLOW_PROTOCOL": "https:file" if allow_local else "https"}

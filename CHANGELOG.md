@@ -4,6 +4,12 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Web intake and `submit` accept the same repository addresses as `admission evaluate`:
+  public `https://` URLs without credentials; redirects are not followed. For a journal
+  you run yourself, `submit --allow-local-repositories` also accepts paths and `file://`.
+
 ## [0.6.0] — 2026-12-24
 
 ### Added

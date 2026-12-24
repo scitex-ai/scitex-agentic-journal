@@ -9,6 +9,7 @@ import pytest
 from scitex_agentic_journal._netpolicy import (
     OutboundBlockedError,
     git_pin_args,
+    git_source_policy,
     vet_https_url,
 )
 
@@ -74,3 +75,54 @@ def test_public_ipv6_address_is_bracketed_in_the_pin():
     assert (
         args[1] == "http.curloptResolve=2606:4700:4700::1111:443:[2606:4700:4700::1111]"
     )
+
+
+@pytest.mark.parametrize("url", [*BLOCKED, "/srv/repo", "file:///srv/repo"])
+def test_git_source_policy_refuses_what_is_not_public_https(url):
+    # Arrange
+    target = url
+    # Act
+    call = lambda: git_source_policy(target)
+    # Assert
+    with pytest.raises(OutboundBlockedError):
+        call()
+
+
+@pytest.mark.parametrize("url", BLOCKED)
+def test_git_source_policy_checks_https_also_where_local_paths_are_allowed(url):
+    # Arrange
+    target = url
+    # Act
+    call = lambda: git_source_policy(target, allow_local=True)
+    # Assert
+    with pytest.raises(OutboundBlockedError):
+        call()
+
+
+def test_git_source_policy_turns_redirects_off():
+    # Arrange
+    url = "https://1.1.1.1/repo.git"
+    # Act
+    args, _ = git_source_policy(url)
+    # Assert
+    assert "http.followRedirects=false" in args
+
+
+def test_git_source_policy_limits_git_to_https():
+    # Arrange
+    url = "https://1.1.1.1/repo.git"
+    # Act
+    _, env = git_source_policy(url)
+    # Assert
+    assert env == {"GIT_ALLOW_PROTOCOL": "https"}
+
+
+@pytest.mark.parametrize("url", ["https://1.1.1.1:port/x", "https://[::1/x"])
+def test_malformed_https_urls_are_refused(url):
+    # Arrange
+    target = url
+    # Act
+    call = lambda: vet_https_url(target)
+    # Assert
+    with pytest.raises(OutboundBlockedError):
+        call()

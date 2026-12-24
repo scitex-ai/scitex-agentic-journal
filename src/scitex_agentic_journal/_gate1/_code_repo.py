@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Final, Iterator
 
 from scitex_agentic_journal._gate1._errors import GateFailure
+from scitex_agentic_journal._netpolicy import OutboundBlockedError, git_source_policy
 
 DEFAULT_CLONE_DEPTH: Final[int] = 1
 """Shallow clone by default — we only need HEAD for the structural gate."""
@@ -64,14 +65,15 @@ def clone_code_repo(
     depth: int = DEFAULT_CLONE_DEPTH,
     ref: str | None = None,
     timeout_s: float = DEFAULT_CLONE_TIMEOUT_S,
+    allow_local: bool = False,
 ) -> ClonedRepo:
     """Shallow-clone ``repo_url`` into ``destination`` via real ``git``.
 
     Parameters
     ----------
     repo_url :
-        Anything ``git`` accepts: ``https://...``, ``git@host:path.git``,
-        ``ssh://...``, ``file:///abs/path``, or a bare local path.
+        A public ``https://`` URL without credentials, checked as in
+        admission (:func:`scitex_agentic_journal._netpolicy.git_source_policy`).
     destination :
         Target directory. **Must not already exist** — we refuse to
         clobber an existing path. We create it.
@@ -84,6 +86,8 @@ def clone_code_repo(
         ``checkout`` (out of scope for this gate).
     timeout_s :
         Subprocess timeout.
+    allow_local :
+        Also accept paths and ``file://`` (operator-run local journals).
 
     Returns
     -------
@@ -102,6 +106,18 @@ def clone_code_repo(
             reason="empty repository url",
             detail="submission bundle did not provide a code repository url",
         )
+
+    try:
+        pin, git_env = git_source_policy(url, allow_local=allow_local)
+    except OutboundBlockedError as exc:
+        raise GateFailure(
+            check="code_repo",
+            reason="repository url not accepted",
+            detail=(
+                f"{url!r}: give the https:// address of a public repository, "
+                "without credentials"
+            ),
+        ) from exc
 
     if shutil.which("git") is None:
         raise GateFailure(
@@ -124,21 +140,26 @@ def clone_code_repo(
             ),
         )
 
-    cmd: list[str] = ["git", "clone", "--quiet"]
+    cmd: list[str] = ["git", *pin, "clone", "--quiet"]
     if depth and depth > 0:
         cmd += ["--depth", str(depth)]
     if ref:
         cmd += ["--branch", ref]
-    cmd += [url, str(destination)]
+    cmd += ["--", url, str(destination)]
+
+    # Imported here: the admission package itself imports this one.
+    from scitex_agentic_journal._admission._proc import child_env
 
     try:
-        completed = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(prefix="scitex-aj-git-home-") as home:
+            completed = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+                env={**child_env(Path(home)), **git_env},
+            )
     except subprocess.TimeoutExpired as exc:
         # destination may be half-populated — clean up so callers do not
         # see a stale partial clone.
@@ -181,6 +202,7 @@ def cloned_code_repo(
     depth: int = DEFAULT_CLONE_DEPTH,
     ref: str | None = None,
     timeout_s: float = DEFAULT_CLONE_TIMEOUT_S,
+    allow_local: bool = False,
 ) -> Iterator[ClonedRepo]:
     """Clone into a tempdir, yield the :class:`ClonedRepo`, then clean up.
 
@@ -197,6 +219,7 @@ def cloned_code_repo(
             depth=depth,
             ref=ref,
             timeout_s=timeout_s,
+            allow_local=allow_local,
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
