@@ -25,7 +25,7 @@ def check_evidence_bundle(
     from ._executor import EVIDENCE_BUNDLE, load_bundle
 
     name = "evidence-bundle"
-    tool = {"name": "scitex-clew.evidence-bundle", "version": "1.0.0"}
+    tool = {"name": "scitex-clew.evidence-bundle", "version": None}
     if project is None:
         return record(
             name, NOT_RUN, "repository checkout is unavailable", required=False
@@ -42,6 +42,7 @@ def check_evidence_bundle(
     document, digest, problem = load_bundle(project)
     if document is None:
         return record(name, FAILED, problem, required=False, tool=tool)
+    tool["version"] = document["schema_version"]
     mismatches = submission_binding(document, report, list(manifest["main_claims"]))
     details = {
         "bundle_sha256": digest,

@@ -6,6 +6,9 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ### Fixed
 
+- Admission reads the evidence bundle (1.1.0) and the rerun reports (1.2.0,
+  1.3.0) that scitex-clew 0.70.0 writes. Older ones are still read. The check
+  names the version of the submitted bundle, not a fixed one.
 - A bundle made with current scitex-clew and scitex-live-paper validates again. Since
   evidence-report 1.5.0 a graph shared by many claims is written once and named by
   `ref`; the journal compared the reference with the packet's whole graph and refused
