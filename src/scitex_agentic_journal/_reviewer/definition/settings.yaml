@@ -1,0 +1,8 @@
+# Choices for one review. Change these, not the skills.
+env:
+  REVIEW_CRITERIA: default     # a skill criteria-<name>: default, nature
+  REVIEW_LANGUAGE: en          # language of outputs/report.md
+  REVIEW_RERUN: "no"           # "yes": re-run at most one result, in a copy, without network
+
+# Variables that must be set where the agent runs. Names only, never values.
+required_env: []

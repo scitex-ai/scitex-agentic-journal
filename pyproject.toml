@@ -130,6 +130,7 @@ include = ["scitex_agentic_journal*"]
     "_django/templates/**/*",
     "_django/static/**/*",
     "_review/prompts/**/*",
+    "_reviewer/definition/**/*",
     "_decide/rules/**/*",
     "_contracts/schemas/*.json",
     "_contracts/vendor/**/*.json",
