@@ -13,6 +13,7 @@ from pathlib import Path
 import click
 
 from scitex_agentic_journal import _exchange as ex
+from scitex_agentic_journal import _reviewer
 
 
 def _connection(command):
@@ -49,6 +50,14 @@ def _show(action) -> str:
     end = " and close the ticket" if action.resolve else ""
     commit = f" (commit {action.commit})" if action.commit else ""
     return f"--- {action.finding}: reply on {action.ticket}{commit}{end}\n{action.body}"
+
+
+def _report(problems: list[str]) -> None:
+    for problem in problems:
+        click.echo(problem)
+    if problems:
+        raise click.ClickException(f"{len(problems)} problem(s)")
+    click.echo("passed")
 
 
 def _run(hub, plan, *, dry_run: bool, assume_yes: bool) -> None:
@@ -164,6 +173,160 @@ def register_tickets_commands(main_group: click.Group) -> None:
             encoding="utf-8",
         )
         click.echo(f"{len(rows)} tickets written to {out}")
+
+    @tickets.command(name="export-reviewer")
+    @click.argument("out", type=click.Path())
+    @click.option(
+        "--criteria",
+        default=_reviewer.DEFAULT_CRITERIA,
+        show_default=True,
+        type=click.Choice(_reviewer.list_criteria()),
+        help="What the paper is judged by.",
+    )
+    @click.option(
+        "--language",
+        default=_reviewer.DEFAULT_LANGUAGE,
+        show_default=True,
+        help="Language of the report for people.",
+    )
+    @click.option("--dry-run", is_flag=True, help="Show the files and write nothing.")
+    @click.option("--yes", "-y", "assume_yes", is_flag=True, help="Write the files.")
+    def export_reviewer(out, criteria, language, dry_run, assume_yes):
+        """Write the reviewer agent to the new folder OUT: role, criteria, checks.
+
+        Plain files for the agent runner of your choice. Use it only for papers
+        whose authors asked for the review.
+
+        Example:
+
+          $ scitex-agentic-journal tickets export-reviewer paper-reviewer --criteria nature --yes
+        """
+        try:
+            files = _reviewer.export_reviewer(
+                out,
+                criteria=criteria,
+                language=language,
+                dry_run=dry_run or not assume_yes,
+            )
+        except _reviewer.ReviewerError as exc:
+            raise click.ClickException(str(exc)) from exc
+        for name in files:
+            click.echo(name)
+        if not dry_run and not assume_yes:
+            raise click.ClickException("nothing was written; add --yes to write")
+
+    @tickets.command(name="prepare-inputs")
+    @click.argument("out", type=click.Path())
+    @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
+    @click.option("--supplement", type=click.Path(exists=True, dir_okay=False), help="Supplement, PDF.")
+    @click.option(
+        "--live-paper",
+        type=click.Path(exists=True, file_okay=False),
+        help="Live Paper bundle; its claims and evidence report are taken.",
+    )
+    @click.option(
+        "--previous",
+        type=click.Path(exists=True, dir_okay=False),
+        help="Report on the version before, or the file of prepare-round.",
+    )
+    @click.option("--answers", type=click.Path(exists=True, dir_okay=False), help="The authors' answers.")
+    @click.option(
+        "--project",
+        type=click.Path(exists=True, file_okay=False),
+        help="Git repository of the paper; its last commit is scanned and copied.",
+    )
+    @click.option(
+        "--accept-finding",
+        "accepted",
+        multiple=True,
+        help="A finding of the scan that a person has looked at, as path:rule:line.",
+    )
+    @click.option("--task-file", type=click.Path(dir_okay=False), help="Also write the task for the agent here.")
+    def prepare_inputs(
+        out, paper, supplement, live_paper, previous, answers, project, accepted, task_file
+    ):
+        """Write the folder OUT that a closed reviewer reads for PAPER.
+
+        OUT must not exist. With --answers the reading judges the answers;
+        without, it is a new review.
+
+        Example:
+
+          $ scitex-agentic-journal tickets prepare-inputs inputs paper.pdf --task-file task.md
+        """
+        if task_file and Path(task_file).exists():
+            raise click.ClickException(f"{task_file} exists already")
+        try:
+            reading = ex.prepare_inputs(
+                out,
+                paper,
+                supplement=supplement,
+                live_paper=live_paper,
+                previous=previous,
+                answers=answers,
+                project=project,
+                accepted=accepted,
+            )
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        if task_file:
+            Path(task_file).write_text(reading.task, encoding="utf-8")
+        code = [name for name in reading.files if name.startswith("project/")]
+        for name, digest in reading.files.items():
+            if name not in code:
+                click.echo(f"{digest}  {name}")
+        if code:
+            click.echo(f"{reading.commit}  project/ ({len(code)} files)")
+        click.echo(f"{reading.kind}: expects {', '.join(reading.expected)}")
+
+    @tickets.command(name="validate-report")
+    @click.argument("report", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("more", nargs=-1, type=click.Path(exists=True, dir_okay=False))
+    def validate_report(report, paper, more):
+        """Check a review REPORT against PAPER: form, version, every quote.
+
+        MORE are further PDFs the reviewer read, such as the supplement. This
+        does not say whether a finding is right. Nothing is posted.
+
+        Example:
+
+          $ scitex-agentic-journal tickets validate-report report.json paper.pdf supplement.pdf
+        """
+        try:
+            data = ex.load_document(report, ex.REPORT)
+            problems = ex.report_problems(data, *ex.read_paper(paper, *more))
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        _report(problems)
+
+    @tickets.command(name="validate-verdicts")
+    @click.argument("verdicts", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("answers", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("previous", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("more", nargs=-1, type=click.Path(exists=True, dir_okay=False))
+    def validate_verdicts(verdicts, answers, previous, paper, more):
+        """Check VERDICTS on the authors' ANSWERS to the PREVIOUS review.
+
+        One verdict for each finding, about this version of PAPER, and every
+        quote is in it. Nothing is posted.
+
+        Example:
+
+          $ scitex-agentic-journal tickets validate-verdicts verdicts.json answers.json \\
+              previous-review.json paper.pdf supplement.pdf
+        """
+        try:
+            problems = ex.verdict_problems(
+                ex.load_document(verdicts, ex.VERDICTS),
+                ex.load_document(answers, ex.ANSWERS),
+                ex.load_document(previous, ex.REPORT),
+                *ex.read_paper(paper, *more),
+            )
+        except ex.ExchangeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        _report(problems)
 
     @tickets.command(name="prepare-round")
     @click.argument("previous", type=click.Path(exists=True, dir_okay=False))

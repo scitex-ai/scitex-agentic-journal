@@ -8,8 +8,8 @@ from ._load import ContractError, validate, vendored_schema
 
 PACKAGE = "scitex-clew"
 SUPPORTED = {
-    "evidence-bundle": {"1.0.0"},
-    "rerun-report": {"1.0.0", "1.1.0"},
+    "evidence-bundle": {"1.0.0", "1.1.0"},
+    "rerun-report": {"1.0.0", "1.1.0", "1.2.0", "1.3.0"},
 }
 
 

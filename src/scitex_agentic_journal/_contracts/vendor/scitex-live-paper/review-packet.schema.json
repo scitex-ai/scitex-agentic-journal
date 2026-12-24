@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://scitex.ai/schemas/scitex-live-paper/review-packet/1.2.0",
+  "$id": "https://scitex.ai/schemas/scitex-live-paper/review-packet/1.5.0",
   "title": "scitex-live-paper review packet",
   "description": "What scitex-live-paper hands a human or AI reviewer (review.json, export-review, MCP live_paper_evidence_review): the evidence report re-ordered for review, needs_inspection first (not_supported, not_checkable, no_evidence_graph; then by file, line, claim_id), then supported (by file, line, claim_id). Only registered claims appear. Versioned by schema_version (semver): a MINOR bump only adds fields; a MAJOR bump changes or removes fields. Self-contained (no external $ref). See docs/evidence-provider-contract.md.",
   "type": "object",
@@ -31,7 +31,8 @@
       }
     },
     "evidence_report_version": {"type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$", "description": "schema_version of the evidence report the packet was built from."},
-    "project_root": {"type": ["string", "null"]},
+    "project_root": {"type": ["string", "null"], "description": "The report's project_root, copied; null when the report omits it (deprecated in report 1.3.0)."},
+    "project_name": {"type": ["string", "null"], "description": "Added in 1.4.0. The report's project_name (a directory or display name, never a path), or null."},
     "states": {"$ref": "#/$defs/per_state_string", "description": "State to plain-language label."},
     "symbols": {"$ref": "#/$defs/per_state_string", "description": "State to the one symbol that reads without colour."},
     "counts": {
@@ -75,6 +76,43 @@
           }
         ]
       }
+    },
+    "self_proof": {
+      "description": "Added in 1.3.0. The bundle's optional reproduction receipt (self-proof.json, written by a paper project's `make self-proof`: every claim re-derived from a fresh clone), or null when the bundle has none or it is malformed. Absent in packets older than 1.3.0.",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["schema", "verdict", "finished_at", "date", "source", "claims", "failures"],
+          "additionalProperties": false,
+          "properties": {
+            "schema": {"type": "string", "pattern": "/self-proof/v1$"},
+            "verdict": {"enum": ["PASS", "FAIL"]},
+            "finished_at": {"type": "string", "description": "ISO-8601 UTC, verbatim from the receipt."},
+            "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "UTC date of finished_at, as the reader shows it."},
+            "source": {
+              "type": "object",
+              "required": ["commit", "ref"],
+              "additionalProperties": false,
+              "properties": {
+                "commit": {"type": "string", "minLength": 1},
+                "ref": {"type": ["string", "null"]}
+              }
+            },
+            "claims": {
+              "type": "object",
+              "required": ["ok", "committed", "verified"],
+              "additionalProperties": false,
+              "properties": {
+                "ok": {"$ref": "#/$defs/count"},
+                "committed": {"$ref": "#/$defs/count"},
+                "verified": {"$ref": "#/$defs/count"}
+              }
+            },
+            "failures": {"type": "array", "items": {"type": "string"}}
+          }
+        }
+      ]
     }
   },
   "$defs": {
@@ -124,10 +162,24 @@
           "properties": {
             "file": {"type": ["string", "null"]},
             "line": {"type": ["integer", "null"], "minimum": 1},
-            "label": {"type": ["string", "null"]}
+            "label": {"type": ["string", "null"]},
+            "external": {"type": ["boolean", "null"], "description": "Added in 1.4.0. The report's location.external (true: the file lies outside the project root), or null when not reported."}
           }
         },
         "claim_type": {"type": ["string", "null"]},
+        "evidence_relation": {"type": "string"},
+        "verification": {
+          "type": "object",
+          "description": "Added in 1.5.0. The provider's honest verdict for this claim when its report gives one: verified (proven at achieved_level 1 link, 2 value re-read, 3 re-run, 4 container rebuild), unverifiable (the link cannot be proven; the result may still be right; achieved_level 0) or contradicted (the result does not match). reason and label are {en, ja}.",
+          "required": ["verdict", "achieved_level"],
+          "properties": {
+            "verdict": {"enum": ["verified", "unverifiable", "contradicted"]},
+            "achieved_level": {"type": "integer", "minimum": 0, "maximum": 4},
+            "reason": {"type": "object"},
+            "label": {"type": "object"},
+            "checked_at": {"type": "string"}
+          }
+        },
         "stated_text": {"type": ["string", "null"]},
         "stated_value": {"description": "The value the claim states, any JSON type (null when the report gave none)."},
         "state": {"$ref": "#/$defs/state"},
@@ -140,6 +192,7 @@
           "required": ["file", "locator", "value", "value_reported"],
           "properties": {
             "file": {"type": ["string", "null"]},
+            "external": {"type": ["boolean", "null"], "description": "Added in 1.4.0. The report's source.external (true: the file lies outside the project root), or null when not reported."},
             "locator": {"description": "Provider-defined locator, or null."},
             "value": {"description": "Added in 1.2.0. The value the provider read at the locator, any JSON type; null when not reported (see value_reported)."},
             "value_reported": {"type": "boolean", "description": "Added in 1.2.0. Whether the report gave source.value; distinguishes a null value from no value."}

@@ -1,0 +1,9 @@
+# Literature search. Reading the paper and the evidence needs no server.
+#
+# The Clew server is left out on purpose: it can also register claims, and a reviewer must not be
+# able to change what it reviews. Clew's results are read from inputs/live-paper/.
+servers:
+  scitex-scholar:
+    transport: stdio
+    command: scitex-scholar
+    args: [mcp, start]

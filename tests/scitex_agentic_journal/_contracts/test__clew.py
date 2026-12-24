@@ -12,6 +12,8 @@ from scitex_agentic_journal._contracts._clew import contract_errors
 from tests.scitex_agentic_journal._contract_helpers import REPO_TESTS
 
 FIXTURE = REPO_TESTS / "scitex_agentic_journal/fixtures/clew-0.36.0"
+FIRST = ("v0.36.0", "6ebb780f7a5c1813c8445f8829ea8ba740cdaf62")
+CURRENT = ("v0.70.0", "b362981bc36c1c3d52a87a4569f38a394502a3dd")
 
 
 @pytest.fixture
@@ -20,14 +22,17 @@ def bundle():
 
 
 @pytest.mark.parametrize(
-    "name",
+    "name,ref,commit",
     [
-        "evidence-bundle.schema.1.0.0.json",
-        "rerun-report.schema.1.0.0.json",
-        "rerun-report.schema.1.1.0.json",
+        ("evidence-bundle.schema.1.0.0.json", *FIRST),
+        ("evidence-bundle.schema.1.1.0.json", *CURRENT),
+        ("rerun-report.schema.1.0.0.json", *FIRST),
+        ("rerun-report.schema.1.1.0.json", *FIRST),
+        ("rerun-report.schema.1.2.0.json", *CURRENT),
+        ("rerun-report.schema.1.3.0.json", *CURRENT),
     ],
 )
-def test_released_schema_ids_and_source_commits_match_the_pins(name):
+def test_released_schema_ids_and_source_commits_match_the_pins(name, ref, commit):
     # Arrange
     entry = vendored_entry("scitex-clew", name)
     # Act: loading also verifies the packaged bytes against the pin.
@@ -35,8 +40,8 @@ def test_released_schema_ids_and_source_commits_match_the_pins(name):
     # Assert
     assert (schema["$id"], entry["ref"], entry["commit"]) == (
         entry["schema_id"],
-        "v0.36.0",
-        "6ebb780f7a5c1813c8445f8829ea8ba740cdaf62",
+        ref,
+        commit,
     )
 
 
@@ -102,12 +107,21 @@ def test_unreleased_contract_version_is_refused(bundle):
     assert errors == ["unsupported evidence-bundle schema_version '1.99.0'"]
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "1.1.0"])
-def test_genuine_rerun_fields_validate_in_both_supported_contracts(version):
-    # Arrange: 1.1.0 is the real output; the 1.0.0 case checks legacy compatibility.
+@pytest.mark.parametrize("version", ["1.0.0", "1.1.0", "1.2.0", "1.3.0"])
+def test_genuine_rerun_fields_validate_in_every_supported_contract(version):
+    # Arrange: 1.1.0 is the real output; each later version only adds fields.
     report = json.loads((FIXTURE / "rerun-report.json").read_text())
     report["schema_version"] = version
     # Act
     errors = contract_errors(report, "rerun-report")
+    # Assert
+    assert errors == []
+
+
+def test_a_bundle_of_the_current_version_validates(bundle):
+    # Arrange
+    bundle["schema_version"] = "1.1.0"
+    # Act
+    errors = contract_errors(bundle, "evidence-bundle")
     # Assert
     assert errors == []

@@ -38,6 +38,8 @@ def check_document(data, expected: str) -> dict:
         raise ExchangeError(f"{rows_key} is missing")
     seen = set()
     for row in rows:
+        if not isinstance(row, dict):
+            raise ExchangeError(f"{rows_key}: a row is not an object")
         name = row.get("id") or "a row without id"
         gaps = [f for f in fields if not row.get(f)]
         if gaps:

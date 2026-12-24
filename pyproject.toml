@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scitex-agentic-journal"
-version = "0.5.0"
+version = "0.6.0"
 description = "ARA-native AI-reviewed open publishing on top of Clew. Part of SciTeX."
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -130,6 +130,7 @@ include = ["scitex_agentic_journal*"]
     "_django/templates/**/*",
     "_django/static/**/*",
     "_review/prompts/**/*",
+    "_reviewer/definition/**/*",
     "_decide/rules/**/*",
     "_contracts/schemas/*.json",
     "_contracts/vendor/**/*.json",

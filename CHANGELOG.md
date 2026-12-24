@@ -4,6 +4,35 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-24
+
+### Added
+
+- `tickets export-reviewer`: the paper reviewer as plain files for an agent runner. Role,
+  procedure, two sets of criteria, the form of the report, and its own checks.
+- `tickets prepare-inputs --project`: the last commit of the authors' repository, read
+  without running anything of it. Refused if gitleaks finds what looks like a secret; the
+  project cannot switch the scan off. Needs `gitleaks`.
+- `tickets prepare-inputs`: writes the folder a closed reviewer reads. Real files with
+  fixed names, the task, and an early refusal of answers that do not fit the paper or the
+  previous review.
+- `tickets validate-report` and `tickets validate-verdicts`: hold a reviewer's file against the
+  paper before anything is posted. Form, version of the paper, one verdict for each
+  finding, and every quote is really in the PDFs. Needs `pdftotext` (poppler).
+
+### Fixed
+
+- Admission reads the evidence bundle (1.1.0) and the rerun reports (1.2.0,
+  1.3.0) that scitex-clew 0.70.0 writes. Older ones are still read. The check
+  names the version of the submitted bundle, not a fixed one.
+- A bundle made with current scitex-clew and scitex-live-paper validates again. Since
+  evidence-report 1.5.0 a graph shared by many claims is written once and named by
+  `ref`; the journal compared the reference with the packet's whole graph and refused
+  every claim. The report's graphs are now resolved first, and an unknown `ref` is a
+  finding (`evidence-report-graph`). Contracts vendored from scitex-live-paper 0.5.66:
+  evidence-report 1.6.0, review-packet 1.5.0.
+- A finding quotes at most 200 characters of a value, not a claim's whole graph.
+
 ## [0.5.0] — 2026-12-24
 
 ### Changed
