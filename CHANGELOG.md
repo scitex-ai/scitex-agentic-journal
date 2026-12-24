@@ -4,11 +4,17 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-24
+
 ### Changed
 
-- Web intake and `submit` accept the same repository addresses as `admission evaluate`:
-  public `https://` URLs without credentials; redirects are not followed. For a journal
-  you run yourself, `submit --allow-local-repositories` also accepts paths and `file://`.
+- The web intake and `submit` accept only public https repository addresses, without
+  credentials or a port; redirects are not followed. `admission evaluate` applies the same
+  rule. For a journal you run yourself, `submit --allow-local-repositories` also accepts
+  paths and `file://`.
+- Clones have a time and size limit: 60 s and 512 MB for the intake, 300 s and 2 GB
+  (history and files) for admission. The intake checks out no files.
+- Cloning needs git 2.37 or newer.
 
 ## [0.6.0] — 2026-12-24
 
