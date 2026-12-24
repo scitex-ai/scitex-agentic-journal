@@ -4,6 +4,12 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `tickets check-report` and `tickets check-verdicts`: hold a reviewer's file against the
+  paper before anything is posted. Form, version of the paper, one verdict for each
+  finding, and every quote is really in the PDFs. Needs `pdftotext` (poppler).
+
 ### Fixed
 
 - Admission reads the evidence bundle (1.1.0) and the rerun reports (1.2.0,
