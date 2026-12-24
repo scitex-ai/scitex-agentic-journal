@@ -2,6 +2,12 @@
 
 All notable changes to `scitex-agentic-journal` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- The archive of open reviews can be imported on Python 3.10; it used a name that came with Python 3.11.
+
 ## [0.7.0] — 2026-12-25
 
 ### Added
