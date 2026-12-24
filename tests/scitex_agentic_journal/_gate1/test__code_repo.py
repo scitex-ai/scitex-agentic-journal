@@ -188,6 +188,13 @@ def test_clone_code_repo_refuses_addresses_admission_refuses(
         clone_code_repo(url, dest)
 
 
+def _raised(error: type[Exception], call) -> Exception:
+    """The exception ``call`` ends with; the test fails if it ends without one."""
+    with pytest.raises(error) as caught:
+        call()
+    return caught.value
+
+
 def test_clone_code_repo_refuses_a_local_repository_by_default(
     tmp_path: Path, bare_repo_url: str
 ) -> None:
@@ -203,10 +210,11 @@ def test_clone_code_repo_does_not_name_the_resolved_address(tmp_path: Path) -> N
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    with pytest.raises(GateFailure) as caught:
-        clone_code_repo("https://localhost/x.git", dest)
+    error = _raised(
+        GateFailure, lambda: clone_code_repo("https://localhost/x.git", dest)
+    )
     # Assert
-    assert "127.0.0.1" not in str(caught.value)
+    assert "127.0.0.1" not in str(error)
 
 
 def test_clone_code_repo_ignores_the_git_settings_of_the_server(
@@ -235,10 +243,11 @@ def test_clone_code_repo_failure_does_not_name_the_clone_directory(
     blocked.write_text("")
     dest = blocked / "clone"
     # Act
-    with pytest.raises(GateFailure) as caught:
-        clone_code_repo(bare_repo_url, dest, allow_local=True)
+    error = _raised(
+        GateFailure, lambda: clone_code_repo(bare_repo_url, dest, allow_local=True)
+    )
     # Assert
-    assert str(dest) not in str(caught.value)
+    assert str(dest) not in str(error)
 
 
 def test_clone_code_repo_returns_cloned_repo_instance(

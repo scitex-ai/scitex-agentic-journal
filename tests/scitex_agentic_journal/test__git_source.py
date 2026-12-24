@@ -58,6 +58,13 @@ def _running_with(text: str) -> list[str]:
     return found
 
 
+def _raised(error: type[Exception], call) -> Exception:
+    """The exception ``call`` ends with; the test fails if it ends without one."""
+    with pytest.raises(error) as caught:
+        call()
+    return caught.value
+
+
 def test_clone_has_no_checked_out_files(tmp_path, repo):
     # Arrange
     dest = tmp_path / "clone"
@@ -90,8 +97,10 @@ def test_clone_over_the_size_limit_leaves_nothing(tmp_path, repo):
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    with pytest.raises(GitSourceError):
-        _clone(f"file://{repo}", dest, tmp_path / "home", max_bytes=1 << 20)
+    _raised(
+        GitSourceError,
+        lambda: _clone(f"file://{repo}", dest, tmp_path / "home", max_bytes=1 << 20),
+    )
     # Assert
     assert not dest.exists()
 
@@ -128,8 +137,10 @@ def test_time_limit_ends_the_helpers_of_git_too(tmp_path, stuck_url):
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    with pytest.raises(GitSourceError):
-        _clone(stuck_url, dest, tmp_path / "home", timeout_s=2.0)
+    _raised(
+        GitSourceError,
+        lambda: _clone(stuck_url, dest, tmp_path / "home", timeout_s=2.0),
+    )
     # Assert
     assert _running_with(stuck_url.removeprefix("file://")) == []
 
@@ -138,8 +149,10 @@ def test_time_limit_leaves_no_clone(tmp_path, stuck_url):
     # Arrange
     dest = tmp_path / "clone"
     # Act
-    with pytest.raises(GitSourceError):
-        _clone(stuck_url, dest, tmp_path / "home", timeout_s=2.0)
+    _raised(
+        GitSourceError,
+        lambda: _clone(stuck_url, dest, tmp_path / "home", timeout_s=2.0),
+    )
     # Assert
     assert not dest.exists()
 
@@ -149,10 +162,12 @@ def test_failure_does_not_name_the_clone_directory(tmp_path):
     blocked = tmp_path / "a-file"
     blocked.write_text("")
     # Act
-    with pytest.raises(GitSourceError) as caught:
-        _clone(f"file://{tmp_path}/none", blocked / "clone", tmp_path / "home")
+    error = _raised(
+        GitSourceError,
+        lambda: _clone(f"file://{tmp_path}/none", blocked / "clone", tmp_path / "home"),
+    )
     # Assert
-    assert str(blocked / "clone") not in str(caught.value)
+    assert str(blocked / "clone") not in str(error)
 
 
 def _admission_checkout(tmp_path: Path, repo: Path, **limits):
