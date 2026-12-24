@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -13,6 +12,7 @@ from pathlib import Path
 
 from django.core.files import locks
 
+from scitex_agentic_journal._records import tree_sha256
 from scitex_agentic_journal._submit._persist import PersistedSubmission, persist_verdict
 
 
@@ -30,18 +30,9 @@ def _namespace(home, name):
 
 
 def _tree_hash(root):
-    digest = hashlib.sha256()
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink():
-            raise UploadConflict("Uploaded bundles cannot contain symbolic links")
-        if path.is_file():
-            name = path.relative_to(root).as_posix().encode()
-            contents = path.read_bytes()
-            digest.update(len(name).to_bytes(8, "big"))
-            digest.update(name)
-            digest.update(len(contents).to_bytes(8, "big"))
-            digest.update(contents)
-    return digest.hexdigest()
+    if any(path.is_symlink() for path in root.rglob("*")):
+        raise UploadConflict("Uploaded bundles cannot contain symbolic links")
+    return tree_sha256(root)
 
 
 def persist_uploaded_verdict(verdict, *, home, fingerprint):

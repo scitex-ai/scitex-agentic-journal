@@ -7,7 +7,11 @@ tags: [scitex-agentic-journal-publish-handoff]
 
 # Gate-4 persistent ID + publish hand-off
 
-Only a submission with the verdict `accept` can be published.
+Only a submission with the verdict `accept` can be published. The decision
+must still fit: if the submission's files, the review or the gate record changed
+after it, or if it was made by an earlier version and does not name them, `publish`
+refuses. Run `scitex-agentic-journal decide SUBMISSION_ID` again; there is no
+option to skip this.
 
 ## 1. Mint a persistent ID (Python only)
 

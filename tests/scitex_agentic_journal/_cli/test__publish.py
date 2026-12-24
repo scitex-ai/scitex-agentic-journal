@@ -8,7 +8,6 @@ load_submission_records → LivePaperProxy → LocalFilesystemLivePaperPort.
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
@@ -16,92 +15,9 @@ import pytest
 from click.testing import CliRunner
 
 from scitex_agentic_journal._cli import main as cli_main
+from scitex_agentic_journal._review import persist_review
 
-SUBMISSION_ID = "sub_2026_06_13_abc123"
-
-
-def _materialise(
-    home: Path,
-    *,
-    verdict: str = "accept",
-    persistent_id: str = "scitex-aj-20260613-test-abcdef",
-    skip_persistent_id: bool = False,
-) -> Path:
-    submission_dir = home / "submissions" / SUBMISSION_ID
-    submission_dir.mkdir(parents=True, exist_ok=True)
-    bundle_dir = home / "bundle"
-    bundle_dir.mkdir(parents=True, exist_ok=True)
-    (submission_dir / "gate1.json").write_text(
-        json.dumps(
-            {
-                "submission_id": SUBMISSION_ID,
-                "gate": "gate1",
-                "verdict": "pass",
-                "submission": {
-                    "bundle_dir": str(bundle_dir),
-                    "orcid_id": "0000-0002-1825-0097",
-                    "code_repo_url": "https://example.com/r.git",
-                    "clew_project_dir": str(bundle_dir),
-                },
-                "clew_verification": {
-                    "project_dir": str(bundle_dir),
-                    "green_claims": ["c1"],
-                    "red_claims": [],
-                    "total_claims": 1,
-                },
-                "orcid_record": {
-                    "orcid_id": "0000-0002-1825-0097",
-                    "given_name": "Test",
-                    "family_name": "Author",
-                    "credit_name": None,
-                },
-                "code_repo": {
-                    "head_commit": "abc123",
-                    "head_subject": "init",
-                },
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    (submission_dir / "review.json").write_text(
-        json.dumps(
-            {
-                "submission_id": SUBMISSION_ID,
-                "content_hash": "sha256:" + "a" * 64,
-                "written_at_utc": "2026-06-13T12:00:00+00:00",
-                "record": {"submission_id": SUBMISSION_ID},
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    (submission_dir / "decision.json").write_text(
-        json.dumps(
-            {
-                "submission_id": SUBMISSION_ID,
-                "verdict": verdict,
-                "content_hash": "sha256:" + "b" * 64,
-                "written_at_utc": "2026-06-13T12:30:00+00:00",
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    if not skip_persistent_id:
-        (submission_dir / "persistent_id.json").write_text(
-            json.dumps(
-                {
-                    "submission_id": SUBMISSION_ID,
-                    "persistent_id": persistent_id,
-                    "backend": "internal",
-                    "minted_at_utc": "2026-06-13T13:00:00+00:00",
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-    return submission_dir
+from .._pipeline_helpers import SUBMISSION_ID, live_review, ready_to_publish
 
 
 @pytest.fixture
@@ -111,7 +27,7 @@ def home_ready_to_publish(tmp_path: Path):
     Yield-teardown fixture (NM002-compliant) — no `monkeypatch`.
     """
     home = tmp_path / "home"
-    _materialise(home)
+    ready_to_publish(home)
     original = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
     os.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = str(home)
     try:
@@ -294,7 +210,7 @@ def test_publish_exits_nonzero_when_decision_verdict_is_not_accept(
     # Arrange
     runner = CliRunner()
     home = tmp_path / "home"
-    _materialise(home, verdict="revise")
+    ready_to_publish(home, verdict="revise")
     original = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
     os.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = str(home)
     try:
@@ -307,6 +223,33 @@ def test_publish_exits_nonzero_when_decision_verdict_is_not_accept(
             os.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = original
     # Assert
     assert result.exit_code != 0
+
+
+def test_publish_names_the_command_to_run_when_the_review_was_replaced(
+    home_ready_to_publish: Path,
+) -> None:
+    # Arrange
+    runner = CliRunner()
+    persist_review(live_review("reject"), home=home_ready_to_publish)
+    # Act
+    result = runner.invoke(cli_main, ["publish", SUBMISSION_ID, "--yes"])
+    # Assert
+    assert result.output == (
+        "Error: cannot be published: the review changed after the decision on "
+        f"{SUBMISSION_ID}; run `scitex-agentic-journal decide {SUBMISSION_ID}` again.\n"
+    )
+
+
+def test_publish_writes_nothing_when_the_review_was_replaced(
+    home_ready_to_publish: Path,
+) -> None:
+    # Arrange
+    runner = CliRunner()
+    persist_review(live_review("reject"), home=home_ready_to_publish)
+    # Act
+    runner.invoke(cli_main, ["publish", SUBMISSION_ID, "--yes"])
+    # Assert
+    assert not (home_ready_to_publish / "published").exists()
 
 
 def test_publish_exits_nonzero_with_remote_stub_port(
@@ -329,7 +272,7 @@ def test_publish_exits_nonzero_when_persistent_id_missing(
     # Arrange
     runner = CliRunner()
     home = tmp_path / "home"
-    _materialise(home, skip_persistent_id=True)
+    (ready_to_publish(home) / "persistent_id.json").unlink()
     original = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
     os.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = str(home)
     try:

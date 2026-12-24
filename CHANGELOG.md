@@ -4,6 +4,22 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `publish` accepted a submission whose review was replaced after `accept`. A decision now
+  names by hash the submission's files, the review and the gate record it was made on, and
+  `publish` refuses when one of them differs or is missing, or when the decision record
+  itself was edited. Nothing skips this check.
+- `decide` writes a decision only for a submission with a gate record, and only while its
+  files are those that were submitted.
+
+### Changed
+
+- Decisions made with earlier versions do not name what they were made on and cannot be
+  published. Run `scitex-agentic-journal decide SUBMISSION_ID` again.
+- A paper folder with a link to something outside it is refused by `submit` and `decide`:
+  what such a link shows can change unnoticed. Put the file itself into the folder.
+
 ## [0.6.1] — 2026-12-24
 
 ### Changed

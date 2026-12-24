@@ -28,6 +28,8 @@ from scitex_agentic_journal._review import (
     persist_review,
 )
 
+from .._pipeline_helpers import write_gate1
+
 _FIXED_TIME = datetime(2026, 6, 13, 12, 0, 0, tzinfo=timezone.utc)  # stx-allow: STX-NL001
 
 
@@ -57,6 +59,7 @@ def _make_review(
 def home_with_review(tmp_path: Path):
     """Materialise a real review.json and point the env at it."""
     home = tmp_path / "home"
+    write_gate1(home)
     persist_review(_make_review(), home=home, now=_FIXED_TIME)
     original = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
     os.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = str(home)
@@ -179,6 +182,7 @@ def test_decide_does_not_dump_python_traceback_on_load_error(
 def test_decide_reject_verdict_on_fatal_methodology(tmp_path: Path) -> None:
     # Arrange
     home = tmp_path / "home"
+    write_gate1(home)
     persist_review(
         _make_review(
             methodology=MethodologyReport(

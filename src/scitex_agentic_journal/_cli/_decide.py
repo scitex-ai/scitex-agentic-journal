@@ -31,6 +31,10 @@ def register_decide_command(main_group: click.Group) -> None:
         content_hash=...`` so a downstream caller can pin the exact
         decision by hash.
 
+        The decision names, by hash, the submission files, the review and
+        the gate record it was made on. ``publish`` refuses when one of them
+        has changed since; run this command again then.
+
         On load / engine errors raises a single-line ``click.ClickException``
         (no traceback) — mirrors the ``review`` and ``submit`` shape.
 
@@ -61,7 +65,10 @@ def register_decide_command(main_group: click.Group) -> None:
             decision = engine.decide(record)
         except NoRealReviewError as e:
             raise click.ClickException(str(e)) from e
-        persisted = persist_decision(decision)
+        try:
+            persisted = persist_decision(decision)
+        except DecisionLoadError as e:
+            raise click.ClickException(str(e)) from e
         click.echo(
             f"DECISION submission_id={persisted.submission_id} "
             f"verdict={decision.verdict} "

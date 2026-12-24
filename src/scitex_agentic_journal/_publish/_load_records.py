@@ -12,7 +12,9 @@ stages under ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/``:
 * ``decision.json`` — written by ``scitex-agentic-journal decide``
   (M3 — issue #7, lands in a sibling PR). Its top-level
   ``content_hash`` is the ``decision_record_id`` and its ``verdict``
-  must be ``"accept"``. M5 refuses to publish anything else.
+  must be ``"accept"``. M5 refuses to publish anything else, and refuses
+  when the submission files, the review or the gate record are not those
+  the decision was made on (``_decide/_binding.py``).
 * ``persistent_id.json`` — written by ``scitex-agentic-journal``
   (M4 — issue #8, lands in a sibling PR). Carries the minted
   ``persistent_id`` and the minter ``backend``.
@@ -33,6 +35,9 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+from scitex_agentic_journal._decide._binding import BindingError, check_made_on
+from scitex_agentic_journal._decide._persist import decision_content_hash
 
 
 class PublishLoadError(Exception):
@@ -120,8 +125,9 @@ def load_submission_records(
     Raises
     ------
     PublishLoadError
-        Whenever a required record is absent, malformed, or the
-        decision verdict is not ``"accept"``.
+        Whenever a required record is absent, malformed, the decision
+        verdict is not ``"accept"``, or the decision was made on other
+        files or records than there are now.
     """
     root = home if home is not None else _submission_home()
     submission_dir = root / "submissions" / submission_id
@@ -191,11 +197,8 @@ def load_submission_records(
         )
     # The M3 persister puts ``verdict`` inside the ``record`` block (it
     # is a typed-record field, not envelope metadata). Read it there
-    # first; fall back to the top level so older synthetic records
-    # (and the M5 mocks built before M3 landed in develop) keep
-    # loading. Either location wins; both is illegal only if they
-    # disagree, in which case we trust the nested record because that
-    # is what the persister actually writes today.
+    # first; older records have it at the top level. Those also lack the
+    # hashes of what they were made on, so an "accept" is refused below.
     record_block = decision.get("record") if isinstance(decision.get("record"), dict) else None
     verdict = None
     if record_block is not None:
@@ -207,6 +210,15 @@ def load_submission_records(
             f"submission {submission_id} cannot be published: "
             f"decision verdict is {verdict!r}, not 'accept'. Only "
             "accepted submissions hand off to scitex-live-paper."
+        )
+    try:
+        check_made_on(submission_id, submission_dir, record_block)
+    except BindingError as e:
+        raise PublishLoadError(f"cannot be published: {e}") from e
+    if decision_content_hash(record_block) != decision_record_id:
+        raise PublishLoadError(
+            "cannot be published: the decision record changed after it was written; "
+            f"run `scitex-agentic-journal decide {submission_id}` again."
         )
 
     # ----- persistent_id.json (minted id from M4) ---------------------------
