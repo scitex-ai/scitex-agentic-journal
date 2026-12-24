@@ -100,11 +100,12 @@ records that do not come from a live adapter. The design is in
 | Interface | Entry point | Current boundary |
 |---|---|---|
 | CLI | `scitex-agentic-journal` | `bundle`, `admission`, `preprint`, `reviews`, legacy `submit`/`review`/`decide`/`publish`, `gui`; `--help-recursive` lists all |
-| Python API | `import scitex_agentic_journal` | `resolve_badge_for_paper`, `verdict_to_status`, `ReReviewBadge`, `build_hub_resolver`, `HUB_APP_MANIFEST` |
+| Python API | `import scitex_agentic_journal` | `get_submission`, `resolve_badge_for_paper`, `verdict_to_status`, `ReReviewBadge`, `build_hub_resolver`, `HUB_APP_MANIFEST` |
 | Django app | `scitex_agentic_journal._django` | Author portal: guidance, text intake, per-user archive, review/decision reads ([contract](docs/dev/author-portal.md)); standalone via `scitex-agentic-journal gui open` |
+| MCP | `scitex_agentic_journal._mcp` | One read-only tool, `aj_get_submission`, on the local archive; `mcp list-tools` shows it |
 | Skills | `scitex-agentic-journal skills list` | Workflow pages for agents, starting at [SKILL.md](src/scitex_agentic_journal/_skills/scitex-agentic-journal/SKILL.md) |
 
-<p align="center"><sub><b>Table 1.</b> Interfaces and their current scope. No MCP tools are served yet (<code>scitex-agentic-journal mcp list-tools</code> is empty).</sub></p>
+<p align="center"><sub><b>Table 1.</b> Interfaces and their current scope. Fourteen further MCP tools are planned and not served.</sub></p>
 
 ## SciTeX Ecosystem
 
