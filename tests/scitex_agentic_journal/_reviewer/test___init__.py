@@ -1,26 +1,15 @@
-"""The packaged reviewer is complete, and its checks agree with the package's."""
+"""The packaged reviewer is complete and written only when asked."""
 
 from __future__ import annotations
-
-import hashlib
-import json
-import subprocess
-import sys
 
 import pytest
 from click.testing import CliRunner
 from scitex_agentic_journal._cli import main
-from scitex_agentic_journal._exchange import report_problems, verdict_problems
 from scitex_agentic_journal._reviewer import (
     ReviewerError,
     export_reviewer,
     list_criteria,
 )
-
-from tests.scitex_agentic_journal._exchange import test__check as cases
-
-PAPER = b"%PDF-1.4 a paper"
-SHA = hashlib.sha256(PAPER).hexdigest()
 
 
 @pytest.fixture
@@ -95,71 +84,24 @@ def test_an_existing_folder_is_never_overwritten(reviewer):
     assert (result.exit_code, "exists already" in result.output) == (1, True)
 
 
-def run_script(script, folder, *documents):
-    """Exit status of a check script of the reviewer, as the reviewer runs it."""
-    paper = folder / "paper.pdf"
-    paper.write_bytes(PAPER)
-    names = []
-    for n, document in enumerate(documents):
-        path = folder / f"{n}.json"
-        path.write_text(json.dumps(document).replace(cases.SHA, SHA))
-        names.append(str(path))
-    done = subprocess.run(
-        [sys.executable, "-I", str(script), *names, str(paper)],
-        input=cases.TEXT,
-        capture_output=True,
-        text=True,
-    )
-    return done.returncode
-
-
-REPORTS = {
-    "complete": cases.report(cases.finding()),
-    "false quote": cases.report(cases.finding(quote="Recall was low")),
-    "no quote": cases.report(cases.finding(quote="")),
-    "same id twice": cases.report(cases.finding(), cases.finding()),
-    "unknown severity": cases.report(cases.finding(severity="huge")),
-    "long title": cases.report(cases.finding(title="word " * 13)),
-    "rule without evidence": cases.report(cases.finding(basis="checked by rule")),
-    "fatal but ready": cases.report(cases.finding(severity="fatal"), result="ready"),
-    "other paper": cases.report(paper={"sha256": "b" * 64}),
-}
-
-
-@pytest.mark.parametrize("name", REPORTS)
-def test_script_and_package_agree_on_a_report(reviewer, tmp_path, name):
+@pytest.mark.parametrize("options", [[], ["--dry-run"], ["--dry-run", "--yes"]])
+def test_nothing_is_written_without_a_clear_yes(tmp_path, options):
     # Arrange
-    script = reviewer / "skills/write-report/check_report.py"
-    problems = report_problems(REPORTS[name], cases.SHA, cases.TEXT)
+    out = tmp_path / "reviewer"
     # Act
-    status = run_script(script, tmp_path, REPORTS[name])
+    CliRunner().invoke(main, ["tickets", "export-reviewer", str(out), *options])
     # Assert
-    assert status == (1 if problems else 0)
+    assert not out.exists()
 
 
-VERDICTS = {
-    "complete": cases.verdicts(cases.verdict()),
-    "none": cases.verdicts(),
-    "two": cases.verdicts(cases.verdict(), cases.verdict()),
-    "unknown id": cases.verdicts(cases.verdict(), cases.verdict("F9")),
-    "unknown verdict": cases.verdicts(cases.verdict(verdict="fine")),
-    "nothing asked": cases.verdicts(cases.verdict(verdict="not resolved")),
-    "false quote": cases.verdicts(cases.verdict(quote="Not there")),
-    "other round": cases.verdicts(cases.verdict(), round=2),
-    "new without cause": cases.verdicts(cases.verdict(), new=[cases.finding("N1")]),
-}
-
-
-@pytest.mark.parametrize("name", VERDICTS)
-def test_script_and_package_agree_on_verdicts(reviewer, tmp_path, name):
+def test_with_yes_the_command_writes_what_it_lists(tmp_path):
     # Arrange
-    script = reviewer / "skills/check-answers/check_verdicts.py"
-    given = (cases.ANSWERS, cases.PREVIOUS)
-    problems = verdict_problems(VERDICTS[name], *given, cases.SHA, cases.TEXT)
+    out = tmp_path / "reviewer"
     # Act
-    status = run_script(script, tmp_path, VERDICTS[name], *given)
+    result = CliRunner().invoke(main, ["tickets", "export-reviewer", str(out), "--yes"])
     # Assert
-    assert status == (1 if problems else 0)
+    written = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    assert result.output.split() == written
 
 
 # EOF

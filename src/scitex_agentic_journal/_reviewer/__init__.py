@@ -46,8 +46,12 @@ def export_reviewer(
     *,
     criteria: str = DEFAULT_CRITERIA,
     language: str = DEFAULT_LANGUAGE,
+    dry_run: bool = False,
 ) -> list[str]:
-    """Write the reviewer to the new folder ``out``; return its files."""
+    """Write the reviewer to the new folder ``out``; return its files.
+
+    With ``dry_run`` the choices are checked and nothing is written.
+    """
     out = Path(out)
     if out.exists() or out.is_symlink():
         raise ReviewerError(f"{out} exists already")
@@ -58,13 +62,20 @@ def export_reviewer(
     if not _LANGUAGE.fullmatch(language):
         raise ReviewerError(f"{language!r} is not a language code such as en or ja")
     with resources.as_file(_definition()) as source:
+        files = sorted(
+            p.relative_to(source).as_posix()
+            for p in source.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts
+        )
+        if dry_run:
+            return files
         shutil.copytree(source, out, ignore=shutil.ignore_patterns("__pycache__"))
     settings = out / "settings.yaml"
     text = _set(settings.read_text(encoding="utf-8"), "REVIEW_CRITERIA", criteria)
     settings.write_text(_set(text, "REVIEW_LANGUAGE", language), encoding="utf-8")
     for name in ("inputs", "outputs"):
         (out / name).mkdir()
-    return sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    return files
 
 
 __all__ = ["ReviewerError", "export_reviewer", "list_criteria"]

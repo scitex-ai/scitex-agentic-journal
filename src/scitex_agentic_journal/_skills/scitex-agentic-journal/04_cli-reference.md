@@ -43,7 +43,7 @@ The reviewer may be sealed (no network): it reads and writes files, and these
 commands carry them to the Hub's review tickets and back.
 
 ```bash
-scitex-agentic-journal tickets export-reviewer paper-reviewer --criteria default --language en
+scitex-agentic-journal tickets export-reviewer paper-reviewer --criteria default --language en --yes
 scitex-agentic-journal tickets prepare-inputs inputs paper.pdf --supplement supplement.pdf --task-file task.md
 scitex-agentic-journal tickets validate-report report.json paper.pdf supplement.pdf
 scitex-agentic-journal tickets validate-verdicts verdicts.json answers.json previous-review.json paper.pdf

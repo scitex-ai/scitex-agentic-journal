@@ -189,7 +189,9 @@ def register_tickets_commands(main_group: click.Group) -> None:
         show_default=True,
         help="Language of the report for people.",
     )
-    def export_reviewer(out, criteria, language):
+    @click.option("--dry-run", is_flag=True, help="Show the files and write nothing.")
+    @click.option("--yes", "-y", "assume_yes", is_flag=True, help="Write the files.")
+    def export_reviewer(out, criteria, language, dry_run, assume_yes):
         """Write the reviewer agent to the new folder OUT: role, criteria, checks.
 
         Plain files for the agent runner of your choice. Use it only for papers
@@ -197,14 +199,21 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
         Example:
 
-          $ scitex-agentic-journal tickets export-reviewer paper-reviewer --criteria nature
+          $ scitex-agentic-journal tickets export-reviewer paper-reviewer --criteria nature --yes
         """
         try:
-            files = _reviewer.export_reviewer(out, criteria=criteria, language=language)
+            files = _reviewer.export_reviewer(
+                out,
+                criteria=criteria,
+                language=language,
+                dry_run=dry_run or not assume_yes,
+            )
         except _reviewer.ReviewerError as exc:
             raise click.ClickException(str(exc)) from exc
         for name in files:
             click.echo(name)
+        if not dry_run and not assume_yes:
+            raise click.ClickException("nothing was written; add --yes to write")
 
     @tickets.command(name="prepare-inputs")
     @click.argument("out", type=click.Path())
