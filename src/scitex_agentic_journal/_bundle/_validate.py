@@ -43,6 +43,12 @@ LIVE_PAPER = "scitex-live-paper"
 PACKET_SCHEMA_FILE = "review-packet.schema.json"
 REPORT_SCHEMA_FILE = "evidence-report.schema.json"
 SUPPORTED = "supported"
+#: A supported claim with a step declared by hand and not re-run (packet 1.6.0).
+DECLARED = "declared_exception"
+#: The states of a packet that are counted; a newer format may count others too.
+STATES = ("not_supported", "not_checkable", "no_evidence_graph", DECLARED, SUPPORTED)
+#: Packet list -> does a claim in it still need inspection?
+BUCKETS = {"needs_inspection": True, "declared": False, "supported": False}
 #: Longest value quoted in a finding; a claim's graph can hold hundreds of files.
 QUOTE_LIMIT = 200
 
@@ -175,9 +181,24 @@ def _check_report(result: BundleValidation, report: dict[str, Any]) -> None:
         )
 
 
+def _packet_place(claim: dict[str, Any]) -> tuple[str, str]:
+    """(state, list) a packet must give a claim of the evidence report."""
+    state = str(claim.get("state"))
+    if state != SUPPORTED:
+        return state, "needs_inspection"
+    if claim.get(DECLARED):
+        return DECLARED, "declared"
+    return state, "supported"
+
+
+def _packet_reason(claim: dict[str, Any]) -> Any:
+    """The reason a packet gives: for a step declared by hand, why it was declared."""
+    return claim[DECLARED]["reason"] if _packet_place(claim)[0] == DECLARED else claim["reason"]
+
+
 def _packet_entries(packet: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     out = []
-    for bucket in ("needs_inspection", "supported"):
+    for bucket in BUCKETS:
         for entry in packet.get(bucket) or []:
             if isinstance(entry, dict):
                 out.append((bucket, entry))
@@ -218,6 +239,15 @@ def _check_packet(result: BundleValidation, packet: dict[str, Any]) -> None:
             result.add("review-packet-schema", f"{key} must be a list", PACKET_JSON)
 
 
+def _packet_fields() -> set[str] | None:
+    """Fields the packet format has for one claim; ``None`` if it is not known."""
+    try:
+        schema = vendored_schema(LIVE_PAPER, PACKET_SCHEMA_FILE)
+        return set(schema["$defs"]["entry"]["properties"])
+    except (ContractError, KeyError):
+        return None
+
+
 def _contains(packet_value: Any, report_value: Any) -> bool:
     """True when the packet states everything the report states.
 
@@ -252,9 +282,12 @@ def _check_consistency(
 ) -> None:
     """The packet is what reviewers read: it must say what the report says.
 
-    Every field of a report claim must appear unchanged in its packet entry
-    (the packet may only add presentation fields such as ``label`` or
-    ``graph_url``).
+    Every field of a report claim that the packet format has must appear
+    unchanged in its packet entry (the packet may only add presentation fields
+    such as ``label`` or ``graph_url``). A claim that rests on a step declared by
+    hand has its own state in the packet, and gives the reason of the declaration.
+    A provider may write further fields into its report that the packet format
+    does not have; the packet may leave those out, but not change them.
     """
     claims = {
         str(c["claim_id"]): c
@@ -270,34 +303,53 @@ def _check_consistency(
             f"{sorted(claims)}",
             PACKET_JSON,
         )
+    states = [str(e.get("state")) for _, e in entries]
+    for state in STATES:
+        count = (packet.get("counts") or {}).get(state)
+        if count is not None and count != states.count(state):
+            result.add(
+                "packet-counts",
+                f"packet counts {count} claim(s) as {state!r} but lists {states.count(state)}",
+                PACKET_JSON,
+            )
+    packet_fields = _packet_fields()
     for bucket, entry in entries:
         cid = str(entry.get("claim_id"))
         claim = claims.get(cid)
         if claim is None:
             continue
-        for key, value in claim.items():
+        for key, value in {**claim, "reason": _packet_reason(claim)}.items():
             if key not in entry:
+                if packet_fields is not None and key not in packet_fields:
+                    continue
                 result.add(
                     "packet-report-field",
                     f"claim {cid}: packet entry lacks report field {key!r}",
                     PACKET_JSON,
                 )
+            elif key == "state":
+                continue  # compared below: the packet has a state of its own for a declared step
             elif not _contains(entry[key], value):
-                code = "packet-report-state" if key == "state" else "packet-report-field"
                 result.add(
-                    code,
+                    "packet-report-field",
                     f"claim {cid}: packet {key} {_quoted(entry[key])} != "
                     f"report {_quoted(value)}",
                     PACKET_JSON,
                 )
-        should_inspect = claim.get("state") != SUPPORTED
-        if bool(entry.get("needs_inspection")) != should_inspect or (
-            (bucket == "needs_inspection") != should_inspect
-        ):
+        state, place = _packet_place(claim)
+        if "state" in entry and entry["state"] != state:
+            result.add(
+                "packet-report-state",
+                f"claim {cid}: packet state {_quoted(entry['state'])} != "
+                f"{_quoted(state)}, which the report gives",
+                PACKET_JSON,
+            )
+        should_inspect = BUCKETS[place]
+        if bool(entry.get("needs_inspection")) != should_inspect or bucket != place:
             result.add(
                 "packet-inspection-flag",
-                f"claim {cid}: needs_inspection must be {should_inspect} for "
-                f"state {claim.get('state')!r}",
+                f"claim {cid}: must be listed under {place!r} with needs_inspection "
+                f"{should_inspect} for state {state!r}",
                 PACKET_JSON,
             )
     for cid in manifest.get("main_claims", []):
