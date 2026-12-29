@@ -3,19 +3,19 @@
   "files": {
     "evidence-report.schema.json": {
       "contract": "scitex-live-paper.evidence-report",
-      "schema_id": "https://scitex.ai/schemas/scitex-live-paper/evidence-report/1.6.0",
-      "ref": "v0.5.66",
-      "commit": "63be9f765ece556dbbb01530e52a28fe45f73ed6",
+      "schema_id": "https://scitex.ai/schemas/scitex-live-paper/evidence-report/1.7.0",
+      "ref": "v0.5.79",
+      "commit": "8a6e059176da80ef5f6c7330db7df25524dd5f10",
       "path": "src/scitex_live_paper/evidence/evidence-report.schema.json",
-      "sha256": "6061fcf05129d2f697b69fb80be9447af99a91df629628c907431a63c00fdda4"
+      "sha256": "846ca6b723dba561bb40a0ba2ed5c673d03e899761d3862ce03a98521fb02660"
     },
     "review-packet.schema.json": {
       "contract": "scitex-live-paper.review-packet",
-      "schema_id": "https://scitex.ai/schemas/scitex-live-paper/review-packet/1.5.0",
-      "ref": "v0.5.66",
-      "commit": "63be9f765ece556dbbb01530e52a28fe45f73ed6",
+      "schema_id": "https://scitex.ai/schemas/scitex-live-paper/review-packet/1.6.0",
+      "ref": "v0.5.79",
+      "commit": "8a6e059176da80ef5f6c7330db7df25524dd5f10",
       "path": "src/scitex_live_paper/evidence/review-packet.schema.json",
-      "sha256": "651a39ee4279355d883144e509a96d9ef23fa59cd2a7c6467468509faf653d89"
+      "sha256": "48bd1b80a0799912a4c34809403abfca02c83ba72bf7610ce4441156cc4c4077"
     }
   }
 }

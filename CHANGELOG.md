@@ -6,6 +6,12 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ### Fixed
 
+- `bundle validate` refused every submission made with a current Live Paper or Clew. The journal
+  now knows evidence report 1.7.0 and review packet 1.6.0, and no longer asks the packet for
+  report fields that the packet format does not have.
+- A main claim that rests on a step declared by hand is named in the admission record. The
+  packet must list it under `declared`, not under `supported`, with the reason of the declaration;
+  the counts of the packet must be the numbers of claims it lists.
 - The archive of open reviews can be imported on Python 3.10; it used a name that came with Python 3.11.
 
 ## [0.7.0] — 2026-12-25

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://scitex.ai/schemas/scitex-live-paper/review-packet/1.5.0",
+  "$id": "https://scitex.ai/schemas/scitex-live-paper/review-packet/1.6.0",
   "title": "scitex-live-paper review packet",
-  "description": "What scitex-live-paper hands a human or AI reviewer (review.json, export-review, MCP live_paper_evidence_review): the evidence report re-ordered for review, needs_inspection first (not_supported, not_checkable, no_evidence_graph; then by file, line, claim_id), then supported (by file, line, claim_id). Only registered claims appear. Versioned by schema_version (semver): a MINOR bump only adds fields; a MAJOR bump changes or removes fields. Self-contained (no external $ref). See docs/evidence-provider-contract.md.",
+  "description": "What scitex-live-paper hands a human or AI reviewer (review.json, export-review, MCP live_paper_evidence_review): the evidence report re-ordered for review, needs_inspection first (not_supported, not_checkable, no_evidence_graph; then by file, line, claim_id), then declared (1.6.0: supported by the report, but a step was declared by hand and not re-run), then supported (each by file, line, claim_id). Only registered claims appear. Versioned by schema_version (semver): a MINOR bump only adds fields; a MAJOR bump changes or removes fields. Self-contained (no external $ref). See docs/evidence-provider-contract.md.",
   "type": "object",
   "required": [
     "schema",
@@ -44,19 +44,36 @@
         "not_supported": {"$ref": "#/$defs/count"},
         "not_checkable": {"$ref": "#/$defs/count"},
         "no_evidence_graph": {"$ref": "#/$defs/count"},
+        "declared_exception": {"$ref": "#/$defs/count"},
         "supported": {"$ref": "#/$defs/count"}
       }
     },
     "needs_inspection": {
       "type": "array",
-      "description": "Every claim whose state is not supported, in review order.",
+      "description": "Every claim that is neither supported nor declared by hand, in review order.",
       "items": {
         "allOf": [
           {"$ref": "#/$defs/entry"},
           {
             "properties": {
-              "state": {"not": {"const": "supported"}},
+              "state": {"not": {"enum": ["supported", "declared_exception"]}},
               "needs_inspection": {"const": true}
+            }
+          }
+        ]
+      }
+    },
+    "declared": {
+      "type": "array",
+      "description": "Added in 1.6.0. Every claim the report supports although a step behind it was declared by hand and not re-run, by position. Never listed under supported.",
+      "items": {
+        "allOf": [
+          {"$ref": "#/$defs/entry"},
+          {
+            "required": ["declared_exception"],
+            "properties": {
+              "state": {"const": "declared_exception"},
+              "needs_inspection": {"const": false}
             }
           }
         ]
@@ -117,8 +134,8 @@
   },
   "$defs": {
     "state": {
-      "enum": ["supported", "not_supported", "not_checkable", "no_evidence_graph"],
-      "description": "The provider-neutral evidence state (same vocabulary as the evidence report)."
+      "enum": ["supported", "not_supported", "not_checkable", "no_evidence_graph", "declared_exception"],
+      "description": "The provider-neutral evidence state: the evidence report's four, and (1.6.0) declared_exception, which the packet derives from a supported claim's declared_exception."
     },
     "count": {"type": "integer", "minimum": 0},
     "per_state_string": {
@@ -129,6 +146,7 @@
         "not_supported": {"type": "string", "minLength": 1},
         "not_checkable": {"type": "string", "minLength": 1},
         "no_evidence_graph": {"type": "string", "minLength": 1},
+        "declared_exception": {"type": "string", "minLength": 1},
         "supported": {"type": "string", "minLength": 1}
       }
     },
@@ -186,7 +204,17 @@
         "label": {"type": "string", "minLength": 1, "description": "Plain-language label of state (same as states[state])."},
         "symbol": {"type": "string", "minLength": 1, "description": "Symbol of state (same as symbols[state])."},
         "reason": {"type": "string", "minLength": 1},
-        "needs_inspection": {"type": "boolean", "description": "true exactly when state is not supported."},
+        "needs_inspection": {"type": "boolean", "description": "true exactly when state is neither supported nor declared_exception."},
+        "declared_exception": {
+          "type": "object",
+          "description": "Added in 1.6.0. From the report; absent when it declares none.",
+          "required": ["reason", "steps"],
+          "additionalProperties": false,
+          "properties": {
+            "reason": {"type": "string", "minLength": 1},
+            "steps": {"type": "array", "items": {"type": "string", "minLength": 1}}
+          }
+        },
         "source": {
           "type": "object",
           "required": ["file", "locator", "value", "value_reported"],
