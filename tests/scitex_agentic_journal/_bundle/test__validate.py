@@ -24,20 +24,31 @@ def _codes(path):
     return {f.code for f in validate_bundle(path).findings}
 
 
+@pytest.mark.parametrize("value", [None, [], "text", 1, False])
+def test_manifest_must_be_a_json_object(bundle, value):
+    # Arrange
+    (bundle / "submission.json").write_text(json.dumps(value), encoding="utf-8")
+    # Act
+    result = validate_bundle(bundle)
+    # Assert
+    assert (result.ok, [(f.path, f.code) for f in result.findings]) == (
+        False,
+        [("submission.json", "manifest-schema")],
+    )
+
+
 @pytest.mark.parametrize(
     "path, code",
     [
-        ("submission.json", "manifest-schema"),
         ("evidence-report.json", "evidence-report-schema"),
         ("review-packet/review.json", "review-packet-schema"),
     ],
 )
 @pytest.mark.parametrize("value", [None, [], "text", 1, False])
-def test_required_document_must_be_a_json_object(bundle, path, code, value):
+def test_sealed_document_must_be_a_json_object(bundle, path, code, value):
     # Arrange
     (bundle / path).write_text(json.dumps(value), encoding="utf-8")
-    if path != "submission.json":
-        seal_bundle(bundle)
+    seal_bundle(bundle)
     # Act
     result = validate_bundle(bundle)
     # Assert
