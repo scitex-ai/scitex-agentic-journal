@@ -94,16 +94,22 @@ class BundleValidation:
         self.findings.append(Finding(code, message, path))
 
 
-def _load_json(result: BundleValidation, rel: str) -> Any:
+def _load_object(
+    result: BundleValidation, rel: str, schema_code: str
+) -> dict[str, Any] | None:
     path = result.bundle_dir / rel
     if not path.is_file():
         result.add("missing-file", f"required file {rel} is missing", rel)
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
         result.add("invalid-json", f"{rel} is not valid JSON: {e}", rel)
         return None
+    if not isinstance(document, dict):
+        result.add(schema_code, f"{rel} must be a JSON object", rel)
+        return None
+    return document
 
 
 def _check_files(result: BundleValidation, manifest: dict[str, Any]) -> None:
@@ -368,8 +374,8 @@ def validate_bundle(bundle_dir: Path | str) -> BundleValidation:
     if not root.is_dir():
         result.add("not-a-directory", f"bundle path is not a directory: {root}")
         return result
-    manifest = _load_json(result, MANIFEST)
-    if isinstance(manifest, dict):
+    manifest = _load_object(result, MANIFEST, "manifest-schema")
+    if manifest is not None:
         errors = validate(manifest, journal_schema("submission"))
         for err in errors:
             result.add("manifest-schema", err, MANIFEST)
@@ -377,11 +383,9 @@ def validate_bundle(bundle_dir: Path | str) -> BundleValidation:
             result.manifest = manifest
             _check_files(result, manifest)
             _check_policies(result, manifest)
-    elif manifest is not None:
-        result.add("manifest-schema", "submission.json must be a JSON object", MANIFEST)
-    report = _load_json(result, EVIDENCE_REPORT)
-    contract_ok = isinstance(report, dict)
-    if isinstance(report, dict):
+    report = _load_object(result, EVIDENCE_REPORT, "evidence-report-schema")
+    contract_ok = report is not None
+    if report is not None:
         result.evidence_report = report
         before = len(result.findings)
         _check_report(result, report)
@@ -393,8 +397,8 @@ def validate_bundle(bundle_dir: Path | str) -> BundleValidation:
             for err in errors:
                 result.add("evidence-report-graph", err, EVIDENCE_REPORT)
             contract_ok = not errors
-    packet = _load_json(result, PACKET_JSON)
-    if isinstance(packet, dict):
+    packet = _load_object(result, PACKET_JSON, "review-packet-schema")
+    if packet is not None:
         result.review_packet = packet
         before = len(result.findings)
         _check_packet(result, packet)
