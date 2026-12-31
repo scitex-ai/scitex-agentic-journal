@@ -6,7 +6,7 @@ provider and packet builder, at the pinned version. The journal's test suite
 then reads the static files and never imports scitex-live-paper.
 
 Run in an environment with scitex-live-paper installed from commit
-``LIVE_PAPER_COMMIT`` (the commit the vendored schemas are pinned to)::
+``LIVE_PAPER_COMMIT`` (the revision recorded in the reference submission)::
 
     python tests/scitex_agentic_journal/fixtures/make_reference_bundle.py \
         --provider-dir <dir holding _reference_provider.py from that commit,

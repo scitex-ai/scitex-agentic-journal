@@ -30,9 +30,11 @@ from scitex_agentic_journal._publish._live_paper_proxy import LivePaperProxy
 from scitex_agentic_journal._publish._load_records import (
     PublishLoadError,
     PublishRecords,
+    _submission_dir,
     load_submission_records,
 )
 from scitex_agentic_journal._publish._types import PersistentId
+from scitex_agentic_journal._records import RecordError, record_lock, write_text_atomic
 
 
 PUBLISHED_DIRNAME = "published"
@@ -60,6 +62,11 @@ def _bundle_to_jsonable(bundle: LivePaperBundle) -> dict:
     }
 
 
+def serialize_bundle(bundle: LivePaperBundle) -> str:
+    """Use the same JSON for the CLI preview and the local file."""
+    return json.dumps(_bundle_to_jsonable(bundle), indent=2, sort_keys=True)
+
+
 @dataclass(frozen=True, slots=True)
 class LocalFilesystemLivePaperPort:
     """Default M5 port — write the bundle envelope to disk.
@@ -81,13 +88,11 @@ class LocalFilesystemLivePaperPort:
 
     def publish(self, bundle: LivePaperBundle) -> PublishReceipt:
         """Write ``bundle.json`` under ``home/published/<submission_id>/``."""
-        out_dir = self.home / PUBLISHED_DIRNAME / bundle.submission_id
+        out_dir = self.home.absolute() / PUBLISHED_DIRNAME / bundle.submission_id
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / BUNDLE_FILENAME
-        out_path.write_text(
-            json.dumps(_bundle_to_jsonable(bundle), indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
+        with record_lock(out_dir, unchanged=(out_path,), directory_only=True):
+            write_text_atomic(out_path, serialize_bundle(bundle))
         return PublishReceipt(
             persistent_id=bundle.persistent_id,
             viewer_url=out_path.as_uri(),
@@ -158,6 +163,17 @@ def publish_submission(
         Whatever the port raises on transport failure. No silent
         fallback; M5 fails loud and stays out of the way.
     """
+    if isinstance(port, LocalFilesystemLivePaperPort):
+        folder = _submission_dir(submission_id, home)
+        # Pin record generations while waiting. Verify the manuscript once,
+        # with the submission lock held through the local handoff.
+        names = ("gate1.json", "review.json", "decision.json", "persistent_id.json")
+        try:
+            with record_lock(folder, unchanged=tuple(folder / name for name in names)):
+                records = load_submission_records(submission_id, home=home)
+                return port.publish(build_bundle(records))
+        except RecordError as exc:
+            raise PublishLoadError(str(exc)) from exc
     records = load_submission_records(submission_id, home=home)
     proxy = LivePaperProxy(port)
     return proxy.publish(

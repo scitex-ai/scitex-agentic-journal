@@ -7,6 +7,30 @@ tags: [scitex-agentic-journal-demo-and-mounted-archive]
 
 # Demo records and mounted archive
 
+## Identify a demo record
+
+Use the [public Python lookup](03_python-api.md) to inspect an existing
+local archive without loading or replacing the demo.
+
+```python
+from scitex_agentic_journal import get_submission
+
+record = get_submission("example-project-mnist")
+if not record["found"]:
+    print("No record in this archive.")
+elif record["example"]:
+    print("Demo only. No editorial decision was made.")
+else:
+    print("Record exists without a demo label. Check its source.")
+```
+
+Check `found` first because a missing record has no `example` field.
+The saved demo has `example=True` and `placeholder=False`. It shows
+`verdict="accept"` even though `has_review=False`. Neither the verdict
+nor the displayed identifier proves that a paper was reviewed or published.
+
+## Mounted app and demo loader
+
 The mounted app uses the canonical SDK header and project picker. Its Django
 `AppConfig` must have a source-certifiable SDK base and literal app name/label;
 from 0.1.0a3 it uses the required SDK directly rather than a conditional Django
@@ -23,9 +47,19 @@ submission ID is `example-project-mnist`. Loading again replaces that fixed
 demo record. Preserve any unexpected existing content instead of treating its
 name as proof it is disposable.
 
-The example path can be supplied through
-`SCITEX_AGENTIC_JOURNAL_EXAMPLE_BUNDLE`; otherwise the loader checks process-home
-and documented fleet/container corpus locations. A LivePaper render bundle
+When you call `load_example_project(bundle_dir=...)` in Python, the loader
+checks only that directory. Omit `bundle_dir` to search in this order:
+
+1. The folder in `SCITEX_AGENTIC_JOURNAL_EXAMPLE_BUNDLE`, if set.
+2. `~/proj/example-project-mnist` under the service account's home.
+3. The container mount at `/example-project-mnist`.
+4. The shared example under the fleet home.
+
+The first existing directory wins. If its `bundle.yaml` is missing or
+invalid, correct that directory or select another one explicitly.
+The loader does not continue searching after a manifest error.
+
+A LivePaper render bundle
 (directory with PDF and claims) differs from the Journal submission manifest.
 Do not substitute one format for the other just because they share a project
 name. Placeholder ORCID and registered/demo claims are not scientific evidence.

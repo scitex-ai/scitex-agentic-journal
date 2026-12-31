@@ -10,12 +10,12 @@
 <script type="module" src="{% app_static 'scitex_sdk/ui/js/app/app-header.js' %}"></script>
 <nav class="stx-content-tabs" role="tablist" aria-label="{% trans 'Journal sections' %}" data-journal-tabs>
   {% for item in sections %}
-  <a id="journal-tab-{{ item.key }}" class="stx-content-tabs__tab" role="tab" aria-selected="{{ item.active|yesno:'true,false' }}" aria-controls="journal-content" tabindex="{% if item.active %}0{% else %}-1{% endif %}" href="?section={{ item.key }}">{{ item.label }}</a>
+  <a id="journal-tab-{{ item.key }}" class="stx-content-tabs__tab" role="tab" aria-selected="{{ item.active|yesno:'true,false' }}" aria-controls="journal-content" tabindex="{% if item.active %}0{% else %}-1{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
   {% endfor %}
 </nav>
 <section class="aj-page" id="journal-content" role="tabpanel" aria-labelledby="journal-tab-{{ section }}" tabindex="0">
 {% if section == "authors" %}
-  <header class="aj-intro"><p class="aj-eyebrow">{% trans 'For authors' %}</p><h1>{% trans 'Make the evidence behind your research inspectable.' %}</h1><p>{% trans 'Bring the manuscript, code and claim-level evidence together. Follow your submission through the records produced by structural checks, review and decision workflows.' %}</p><div class="aj-actions"><a class="aj-action aj-action--primary" href="?section=prepare">{% trans 'Prepare your submission' %}</a><a class="aj-action" href="?section=archive">{% trans 'Your submissions' %}</a></div></header>
+  <header class="aj-intro"><p class="aj-eyebrow">{% trans 'For authors' %}</p><h1>{% trans 'Make the evidence behind your research inspectable.' %}</h1><p>{% trans 'Bring the manuscript, code and claim-level evidence together. Follow your submission through the records produced by structural checks, review and decision workflows.' %}</p><div class="aj-actions"><a class="aj-action aj-action--primary" href="{{ section_links.prepare }}">{% trans 'Prepare your submission' %}</a><a class="aj-action" href="{{ section_links.archive }}">{% trans 'Your submissions' %}</a></div></header>
   {% if placeholder %}<section class="aj-card"><h2>{% trans 'No submissions yet' %}</h2><p>{% trans 'Use the preparation checklist to begin, or explore explicitly labeled example records.' %}</p><details><summary>{% trans 'Explore example-project-mnist' %}</summary><p>{% trans 'Example records are demonstration content, not an executed scientific assessment.' %}</p><form method="post" action="{{ example_load_url }}">{% csrf_token %}<button class="aj-action" type="submit" {% if not example_available %}disabled{% endif %}>{% trans 'Load example-project-mnist' %}</button></form>{% if not example_available %}<p>{% trans 'The example bundle is not installed for this service.' %}</p>{% endif %}</details></section>{% endif %}
   <div class="aj-grid">
     <section class="aj-card"><h2>{% trans 'A clear research question' %}</h2><p>{% trans 'Explain what you investigated, why the question matters and which observations support each conclusion. Describe limitations alongside the results.' %}</p></section>
@@ -32,28 +32,62 @@
     <section class="aj-card"><h2>{% trans 'Data and access' %}</h2><ul><li>{% trans 'Describe where the supporting data can be obtained, including repository identifiers and reuse conditions.' %}</li><li>{% trans 'Explain access restrictions and an appropriate access route when data cannot be shared openly.' %}</li><li>{% trans 'Remove personal or sensitive information from files intended for sharing.' %}</li></ul></section>
     <section class="aj-card"><h2>{% trans 'Authorship and declarations' %}</h2><ul><li>{% trans 'Confirm the author list, contributions and corresponding contact with your coauthors.' %}</li><li>{% trans 'Prepare funding, competing-interest, ethics and consent statements where applicable.' %}</li><li>{% trans 'Describe relevant automated-tool use and related manuscripts.' %}</li></ul></section>
   </div>
-  <section class="aj-card"><h2>{% trans 'What structural intake checks' %}</h2><p>{% trans 'The current gate checks that the ORCID resolves, the code repository can be cloned and the Clew project records at least one verified run. Passing these checks does not establish novelty, methodological soundness or acceptance.' %}</p><a class="aj-action aj-action--primary" href="?section=submit">{% trans 'See submission options' %}</a></section>
+  <section class="aj-card"><h2>{% trans 'What structural intake checks' %}</h2><p>{% trans 'The current gate checks that the ORCID resolves, the code repository can be cloned and the Clew project records at least one verified run. Passing these checks does not establish novelty, methodological soundness or acceptance.' %}</p><a class="aj-action aj-action--primary" href="{{ section_links.submit }}">{% trans 'See submission options' %}</a></section>
 {% elif section == "submit" %}
-  <h1>{% trans 'Submit a research bundle' %}</h1><p class="aj-lead">{% trans 'Web intake accepts a YAML manifest and optional UTF-8 text files, up to 2 MiB in total. For an existing local bundle or binary assets, use the command-line workflow.' %}</p>
-  <div class="aj-grid"><section class="aj-card"><h2>{% trans 'Existing local bundle' %}</h2><pre><code>scitex-agentic-journal submit ./your-bundle/</code></pre><p>{% trans 'The bundle manifest requires orcid_id and code_repo_url. clew_project_path is optional and defaults to the bundle root.' %}</p></section><section class="aj-card"><h2>{% trans 'Before you run intake' %}</h2><p>{% trans 'Intake contacts the ORCID service and the code repository and runs Clew verification. No reviewer or publication service is started by this action.' %}</p><p>{% trans 'Keep the returned submission ID. Uploaded assets are retained with the record; retries of the same uploaded content reuse its immutable submission.' %}</p></section></div>
+  <h1>{% trans 'Submit your files' %}</h1>
+  <p class="aj-lead">{% trans 'Choose or paste bundle.yaml and add any UTF-8 text files. Your browser reads them locally until you submit.' %}</p>
   <form class="aj-card aj-intake" data-journal-submit action="{{ submit_url }}" method="post">{% csrf_token %}
-    <h2>{% trans 'Text-bundle intake' %}</h2>
-    <label for="journal-manifest">{% trans 'bundle.yaml' %}</label><textarea id="journal-manifest" name="bundle_yaml" rows="6" required spellcheck="false" placeholder="orcid_id: '0000-0000-0000-0000'&#10;code_repo_url: 'https://example.org/your/repository.git'"></textarea>
-    <label for="journal-files">{% trans 'Optional text files as a JSON object' %}</label><textarea id="journal-files" name="files" rows="4" spellcheck="false" placeholder='{"README.md": "How to reproduce the analysis"}'></textarea>
-    <label class="aj-confirm"><input type="checkbox" required name="confirm"> {% trans 'I am ready to run structural checks and retain this bundle in my journal archive.' %}</label>
-    <button class="aj-action aj-action--primary" type="submit">{% trans 'Run structural intake' %}</button><p role="status" aria-live="polite" data-journal-submit-status></p>
+    <label for="journal-yaml-picker">{% trans 'Choose bundle.yaml' %}</label>
+    <input type="file" id="journal-yaml-picker" accept=".yaml,.yml" aria-describedby="journal-manifest-help">
+    <label for="journal-manifest">{% trans 'Or paste and edit bundle.yaml' %}</label>
+    <small id="journal-manifest-help">{% blocktranslate %}Use up to {{ manifest_max_kib }} KiB of UTF-8 text. Include orcid_id and code_repo_url.{% endblocktranslate %}</small>
+    <textarea id="journal-manifest" aria-describedby="journal-manifest-help journal-line-errors" data-max-bytes="{{ manifest_max_bytes }}" name="bundle_yaml" rows="5" required spellcheck="false" placeholder="orcid_id: '0000-0000-0000-0000'&#10;code_repo_url: 'https://example.org/your/repository.git'"></textarea>
+    <div id="journal-line-errors" aria-live="polite"></div>
+    <label for="journal-extra-picker">{% trans 'Add text files (optional)' %}</label>
+    <input type="file" id="journal-extra-picker" multiple aria-describedby="journal-files-help journal-file-error">
+    <small id="journal-files-help">{% blocktranslate %}Choose up to {{ max_files }} extra files at once, {{ file_max_kib }} KiB per file and {{ total_max_mib }} MiB including bundle.yaml. Choosing again replaces the selection.{% endblocktranslate %}</small>
+    <div id="journal-file-error" role="alert"></div>
+    <div id="journal-file-list" aria-live="polite"></div>
+    <button id="journal-clear-files" type="button" hidden>{% trans 'Clear selected files' %}</button>
+    <details id="journal-advanced">
+      <summary>{% trans 'Advanced options for files in subfolders' %}</summary>
+      <label for="journal-files">{% trans 'Additional files as JSON with relative paths and text values' %}</label>
+      <textarea id="journal-files" data-max-files="{{ max_files }}" data-max-bytes="{{ file_max_bytes }}" data-total-bytes="{{ total_max_bytes }}" aria-describedby="journal-files-help" name="files" rows="4" spellcheck="false" placeholder='{"notes/README.md": "How to reproduce the analysis"}'></textarea>
+    </details>
+    <label class="aj-confirm"><input type="checkbox" required name="confirm"> {% trans 'I am ready to submit these files.' %}</label>
+    <p>{% trans 'The journal checks your ORCID, code repository and Clew project, then saves your files and the results in your archive if the checks pass.' %}</p>
+    <button class="aj-action aj-action--primary" type="submit">{% trans 'Check and submit' %}</button>
+    <p role="status" aria-live="polite" data-journal-submit-status></p>
   </form>
+  <p class="aj-note">{% trans 'Keep your submission ID. Submitting the same files again reuses the saved record. Submission does not start a review or publish anything.' %}</p>
+  <section class="aj-card">
+    <h2>{% trans 'Submitting a folder from the command line' %}</h2>
+    <p>{% trans 'For a folder with submission.json from the README, refresh the file list and validate it before saving a local copy. Continue only if each command succeeds.' %}</p>
+    <pre><code>scitex-agentic-journal bundle seal ./submission
+scitex-agentic-journal bundle validate ./submission
+scitex-agentic-journal bundle submit ./submission --json</code></pre>
+    <p>{% trans 'Keep the receipt with the location of the saved copy. For a folder with bundle.yaml, including one with binary files, run this command instead.' %}</p>
+    <pre><code>scitex-agentic-journal submit ./your-bundle/</code></pre>
+    <p>{% trans 'The journal contacts ORCID and the code repository and runs Clew verification. Keep the submission ID. If you omit clew_project_path, the journal looks in the bundle root.' %}</p>
+  </section>
 {% elif section == "archive" %}
   <h1>{% trans 'Your submissions' %}</h1><p class="aj-lead">{% trans 'These are records in your personal journal archive. A selected project does not grant access to another author’s records.' %}</p>
-  {% if placeholder %}<section class="aj-card"><h2>{% trans 'No submissions yet' %}</h2><p>{% trans 'Prepare your research bundle, then run structural intake to create the first record.' %}</p><a class="aj-action" href="?section=prepare">{% trans 'Preparation checklist' %}</a></section>{% else %}
-  <div class="aj-table-wrap"><table><thead><tr><th>{% trans 'Submission' %}</th><th>{% trans 'Structural intake' %}</th><th>{% trans 'Review' %}</th><th>{% trans 'Decision' %}</th><th>{% trans 'Identifier' %}</th></tr></thead><tbody>{% for row in submissions %}<tr><td><a href="?section=review&amp;submission={{ row.submission_id|urlencode }}">{{ row.submission_id }}</a>{% if row.example %} <span class="aj-badge">{% trans 'Example' %}</span>{% endif %}</td><td>{{ row.has_gate1|yesno:_('Recorded,Not recorded') }}</td><td>{{ row.has_review|yesno:_('Recorded,Not recorded') }}</td><td>{{ row.verdict|default:_('Not recorded') }}</td><td>{{ row.persistent_id|default:'—' }}</td></tr>{% endfor %}</tbody></table></div>
+  {% if placeholder %}<section class="aj-card"><h2>{% trans 'No submissions yet' %}</h2><p>{% trans 'Prepare your research bundle, then run structural intake to create the first record.' %}</p><a class="aj-action" href="{{ section_links.prepare }}">{% trans 'Preparation checklist' %}</a></section>{% else %}
+  <div class="aj-table-wrap"><table><thead><tr><th>{% trans 'Submission' %}</th><th>{% trans 'Structural intake' %}</th><th>{% trans 'Review' %}</th><th>{% trans 'Decision' %}</th><th>{% trans 'Identifier' %}</th></tr></thead><tbody>{% for row in submissions %}<tr><td><a href="?section=review&amp;submission={{ row.submission_id|urlencode }}">{{ row.submission_id }}</a>{% if row.example %} <span class="aj-badge">{% trans 'Example' %}</span>{% endif %}</td><td>{{ row.has_gate1|yesno:_('Recorded,Not recorded') }}</td><td>{{ row.has_review|yesno:_('Recorded,Not recorded') }}</td><td>{% if row.has_decision %}{% if row.example %}{% blocktranslate with verdict=row.verdict|default:_('Verdict unavailable') %}Demo ({{ verdict }}){% endblocktranslate %}{% else %}{{ row.verdict|default:_('Verdict unavailable') }}{% endif %}{% else %}{% trans 'Not recorded' %}{% endif %}</td><td>{{ row.persistent_id|default:'—' }}</td></tr>{% endfor %}</tbody></table></div>
   {% endif %}
 {% elif section == "review" %}
   <h1>{% trans 'Review and revision' %}</h1><p class="aj-lead">{% trans 'Inspect the recorded assessment and decision before preparing a response. A structural intake pass alone is not a completed review.' %}</p>
   {% if selected_submission %}<section class="aj-card"><h2>{{ selected_submission.submission_id }}{% if selected_submission.example %} <span class="aj-badge">{% trans 'Example record' %}</span>{% endif %}</h2>
     {% if review %}<h3>{% trans 'Recorded review' %}</h3><dl class="aj-facts"><dt>{% trans 'Adapter' %}</dt><dd>{{ review.adapter|default:'—' }}</dd><dt>{% trans 'Rubric version' %}</dt><dd>{{ review.rubric_version|default:'—' }}</dd><dt>{% trans 'Finished' %}</dt><dd>{{ review.finished_at|default:'—' }}</dd></dl>{% if review.adapter == 'local-deterministic' %}<p class="aj-note">{% trans 'This record comes from a deterministic local adapter; it is not an independent expert assessment.' %}</p>{% endif %}<a href="{{ page_base }}submissions/{{ selected_submission.submission_id|urlencode }}/review/">{% trans 'Read complete review record' %}</a>{% else %}<p>{% trans 'No review record has been written for this submission.' %}</p>{% endif %}
-    {% if decision %}<h3>{% trans 'Recorded decision' %}: {{ decision.verdict|default:'—' }}</h3><p>{% trans 'Rules version' %}: {{ decision.rules_version|default:'—' }}</p><ul>{% for hit in decision.rule_hits %}<li>{{ hit.message }}</li>{% endfor %}</ul><a href="{{ page_base }}submissions/{{ selected_submission.submission_id|urlencode }}/decision/">{% trans 'Read complete decision record' %}</a>{% else %}<p>{% trans 'No decision record has been written for this submission.' %}</p>{% endif %}
-  </section>{% else %}<p><a class="aj-action" href="?section=archive">{% trans 'Choose one of your submissions' %}</a></p>{% endif %}
+    {% if selected_submission.has_decision %}
+      {% if selected_submission.example %}
+        <h3>{% blocktranslate with verdict=selected_submission.verdict|default:_('Verdict unavailable') %}Example decision ({{ verdict }}){% endblocktranslate %}</h3>
+        <p class="aj-note">{% trans 'No editorial decision was made.' %}</p>
+      {% else %}
+        <h3>{% trans 'Recorded decision' %}: {{ selected_submission.verdict|default:_('Verdict unavailable') }}</h3>
+      {% endif %}
+      <p>{% trans 'Rules version' %}: {{ decision.rules_version|default:'—' }}</p><ul>{% for hit in decision.rule_hits %}<li>{{ hit.message }}</li>{% endfor %}</ul><a href="{{ page_base }}submissions/{{ selected_submission.submission_id|urlencode }}/decision/">{% trans 'Read complete decision record' %}</a>{% else %}<p>{% trans 'No decision record has been written for this submission.' %}</p>{% endif %}
+  </section>{% else %}<p><a class="aj-action" href="{{ section_links.archive }}">{% trans 'Choose one of your submissions' %}</a></p>{% endif %}
   <section class="aj-card"><h2>{% trans 'Prepare a revision' %}</h2><ol><li>{% trans 'Respond to each substantive issue and point to the changed text or evidence.' %}</li><li>{% trans 'Keep a versioned change log and rerun affected analyses and claim checks.' %}</li><li>{% trans 'Preserve the earlier assessment. Ask the operator how to submit the revised version; this portal has no revision action yet.' %}</li></ol></section>
 {% elif section == "publication" %}
   <h1>{% trans 'From decision to publication' %}</h1><p class="aj-lead">{% trans 'An acceptance decision is a recorded outcome, not proof that a paper has been published or a DOI registered.' %}</p>

@@ -8,6 +8,8 @@ load_submission_records → LivePaperProxy → LocalFilesystemLivePaperPort.
 
 from __future__ import annotations
 
+import cProfile
+import json
 import os
 from pathlib import Path
 
@@ -15,6 +17,7 @@ import pytest
 from click.testing import CliRunner
 
 from scitex_agentic_journal._cli import main as cli_main
+from scitex_agentic_journal._records import submission_sha256
 from scitex_agentic_journal._review import persist_review
 
 from .._pipeline_helpers import SUBMISSION_ID, live_review, ready_to_publish
@@ -69,6 +72,45 @@ def test_publish_help_mentions_yes_flag() -> None:
     assert "--yes" in result.output
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["publish", "--help"],
+        ["skills", "get", "14_publish-handoff"],
+        ["skills", "get", "04_cli-reference"],
+    ],
+)
+def test_publish_guides_explain_default_write(args):
+    # Arrange
+    runner = CliRunner()
+    # Act
+    result = runner.invoke(cli_main, args)
+    # Assert
+    text = " ".join(result.stdout.split())
+    assert (
+        result.exit_code == 0
+        and "--dry-run" in text
+        and "without prompting" in text
+        and "bundle.json" in text
+    )
+
+
+def test_changed_manuscript_guidance() -> None:
+    # Arrange
+    runner = CliRunner()
+    # Act
+    result = runner.invoke(cli_main, ["skills", "get", "14_publish-handoff"])
+    # Assert
+    text = " ".join(result.stdout.split()).lower()
+    assert (
+        result.exit_code == 0
+        and "assets_sha256" in text
+        and "restore the original files" in text
+        and "submit the revision" in text
+        and "new review" in text
+    )
+
+
 def test_publish_help_mentions_port_flag() -> None:
     # Arrange
     runner = CliRunner()
@@ -119,7 +161,90 @@ def test_publish_dry_run_does_not_write_bundle_json(
     assert not bundle_path.exists()
 
 
+def test_publish_dry_run_with_yes_preserves_existing_bundle(
+    home_ready_to_publish: Path,
+) -> None:
+    # Arrange
+    runner = CliRunner()
+    target = home_ready_to_publish / "published" / SUBMISSION_ID / "bundle.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{}", encoding="utf-8")
+    # Act
+    result = runner.invoke(cli_main, ["publish", SUBMISSION_ID, "--dry-run", "--yes"])
+    # Assert
+    assert (
+        result.exit_code == 0
+        and "DRY-RUN publish" in result.stdout
+        and target.read_text(encoding="utf-8") == "{}"
+    )
+
+
 # ----- real publish against local-filesystem port -------------------------
+
+
+def test_local_handoff_preview_matches_saved_json(home_ready_to_publish, split_runner):
+    # Arrange
+    target = home_ready_to_publish / "published" / SUBMISSION_ID / "bundle.json"
+    args = ["publish", SUBMISSION_ID, "--port", "local-filesystem"]
+    # Act
+    preview = split_runner.invoke(cli_main, [*args, "--dry-run"])
+    saved = split_runner.invoke(cli_main, args)
+    # Assert
+    assert (
+        preview.exit_code == saved.exit_code == 0
+        and preview.stdout.partition("\n")[2] == target.read_text(encoding="utf-8") + "\n"
+    ), (preview.output, saved.output)
+
+
+def test_local_handoff_checks_files_once_and_reports_saved_bundle(
+    home_ready_to_publish, split_runner
+):
+    # Arrange
+    target = home_ready_to_publish / "published" / SUBMISSION_ID / "bundle.json"
+    args = ["publish", SUBMISSION_ID, "--port", "local-filesystem"]
+    profile = cProfile.Profile()
+    # Act
+    result = profile.runcall(split_runner.invoke, cli_main, args)
+    saved = json.loads(target.read_text(encoding="utf-8"))
+    checks = sum(
+        entry.callcount
+        for entry in profile.getstats()
+        if entry.code is submission_sha256.__code__
+    )
+    expected = (
+        f"PUBLISHED submission_id={SUBMISSION_ID} "
+        f"viewer_url={target.resolve().as_uri()} persistent_id={saved['persistent_id']}"
+    )
+    # Assert
+    assert (
+        result.exit_code == 0
+        and checks == 1
+        and saved["submission_id"] == SUBMISSION_ID
+        and result.stdout.strip() == expected
+    ), result.output
+
+
+def test_local_handoff_write_failure_reports_no_receipt(
+    home_ready_to_publish, split_runner
+):
+    # Arrange
+    target = home_ready_to_publish / "published" / SUBMISSION_ID / "bundle.json"
+    target.mkdir(parents=True)
+    args = ["publish", SUBMISSION_ID, "--port", "local-filesystem"]
+    # Act
+    preview = split_runner.invoke(cli_main, [*args, "--dry-run"])
+    result = split_runner.invoke(cli_main, args)
+    # Assert
+    assert (
+        preview.exit_code == 0
+        and "DRY-RUN publish" in preview.stdout
+        and result.exit_code == 1
+        and not result.stdout
+        and "Could not confirm saving bundle.json" in result.stderr
+        and "before retrying" in result.stderr
+        and target.is_dir()
+        and list(target.parent.iterdir()) == [target]
+    ), result.output
 
 
 def test_publish_real_exits_zero_against_accepted_submission(

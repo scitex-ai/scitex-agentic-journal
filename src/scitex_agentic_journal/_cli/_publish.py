@@ -14,8 +14,6 @@ the live-paper port) so it supports the canonical ``--dry-run`` and
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 
 import click
@@ -25,11 +23,9 @@ _PORT_CHOICES = ("local-filesystem", "remote-stub")
 
 
 def _resolve_home() -> Path:
-    """Mirror the home-resolution in `_publish._load_records`."""
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
+    from scitex_agentic_journal._records import journal_home
+
+    return journal_home()
 
 
 def register_publish_command(main_group: click.Group) -> None:
@@ -41,11 +37,7 @@ def register_publish_command(main_group: click.Group) -> None:
         "--dry-run/--no-dry-run",
         default=False,
         show_default=True,
-        help=(
-            "Compute the publish bundle and print it without handing "
-            "off to scitex-live-paper. Mutating verbs MUST support "
-            "--dry-run (audit §6)."
-        ),
+        help="Preview the bundle without writing it or calling the selected port.",
     )
     @click.option(
         "--yes",
@@ -53,10 +45,7 @@ def register_publish_command(main_group: click.Group) -> None:
         "assume_yes",
         is_flag=True,
         default=False,
-        help=(
-            "Assume yes to confirmation prompts. Mutating verbs MUST "
-            "support --yes / -y for non-interactive callers (audit §6)."
-        ),
+        help="Accepted for compatibility. This command never prompts.",
     )
     @click.option(
         "--port",
@@ -65,12 +54,9 @@ def register_publish_command(main_group: click.Group) -> None:
         default="local-filesystem",
         show_default=True,
         help=(
-            "Live-paper port to use. 'local-filesystem' writes the "
-            "bundle envelope under "
-            "$SCITEX_AGENTIC_JOURNAL_HOME/published/<id>/bundle.json "
-            "and is the M5 default. 'remote-stub' wires the "
-            "placeholder for the future HTTP / MCP port and raises a "
-            "clean NotImplementedError until that transport lands."
+            "The default local-filesystem port writes "
+            "$SCITEX_AGENTIC_JOURNAL_HOME/published/<id>/bundle.json. "
+            "The remote-stub port cannot transfer a bundle."
         ),
     )
     def publish(
@@ -79,19 +65,17 @@ def register_publish_command(main_group: click.Group) -> None:
         assume_yes: bool,
         port_name: str,
     ) -> None:
-        """Hand off an accepted submission to scitex-live-paper.
+        """Prepare a Live Paper handoff for an accepted legacy submission.
 
-        Loads ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/``:
-        ``gate1.json`` (manuscript bundle path), ``review.json``
-        (content_hash → review_record_id), ``decision.json`` (verdict
-        must be ``accept``; content_hash → decision_record_id), and
-        ``persistent_id.json`` (the M4-minted id). Packages them into
-        a :class:`LivePaperBundle` and hands it to the selected port.
+        By default, this command writes or replaces bundle.json without
+        prompting. Use --dry-run to preview the handoff. The local file
+        does not put the paper online.
 
-        Example:
+        Both modes require a current acceptance decision, a stored
+        persistent ID, and the matching submission and review records.
 
-          $ scitex-agentic-journal publish sub_2026_06_13_abc123 --dry-run
-          $ scitex-agentic-journal publish sub_2026_06_13_abc123 --yes
+        \b
+          $ scitex-agentic-journal publish SUBMISSION_ID --dry-run
         """
         # `assume_yes` is currently informational — `publish` is fully
         # non-interactive — but the flag is mandatory for §6 audit
@@ -108,15 +92,15 @@ def register_publish_command(main_group: click.Group) -> None:
             load_submission_records,
             publish_submission,
         )
+        from scitex_agentic_journal._publish._handoff import serialize_bundle
 
         home = _resolve_home()
 
-        try:
-            records = load_submission_records(submission_id, home=home)
-        except PublishLoadError as e:
-            raise click.ClickException(str(e)) from e
-
         if dry_run:
+            try:
+                records = load_submission_records(submission_id, home=home)
+            except PublishLoadError as e:
+                raise click.ClickException(str(e)) from e
             bundle = build_bundle(records)
             click.echo(
                 "DRY-RUN publish "
@@ -124,19 +108,7 @@ def register_publish_command(main_group: click.Group) -> None:
                 f"persistent_id={records.persistent_id} "
                 f"port={port_name.lower()}"
             )
-            click.echo(
-                json.dumps(
-                    {
-                        "submission_id": bundle.submission_id,
-                        "persistent_id": bundle.persistent_id,
-                        "manuscript_dir": str(bundle.manuscript_dir),
-                        "review_record_id": bundle.review_record_id,
-                        "decision_record_id": bundle.decision_record_id,
-                    },
-                    indent=2,
-                    sort_keys=True,
-                )
-            )
+            click.echo(serialize_bundle(bundle))
             return
 
         port_name_lc = port_name.lower()
@@ -146,20 +118,19 @@ def register_publish_command(main_group: click.Group) -> None:
             port = LocalFilesystemLivePaperPort(home=home)
 
         try:
-            receipt = publish_submission(
-                submission_id, port=port, home=home
-            )
-        except PublishLoadError as e:
-            # Defensive: load_submission_records already ran above, but
-            # publish_submission re-runs it. If a record was deleted in
-            # between, surface it as a clean ClickException.
+            receipt = publish_submission(submission_id, port=port, home=home)
+        except (PublishLoadError, NotImplementedError) as e:
             raise click.ClickException(str(e)) from e
-        except NotImplementedError as e:
-            raise click.ClickException(str(e)) from e
+        except OSError as e:
+            raise click.ClickException(
+                f"Could not confirm saving bundle.json ({e.strerror or e}). "
+                "Check the destination, free space and write access. "
+                "Inspect any saved bundle before retrying."
+            ) from e
 
         click.echo(
             "PUBLISHED "
-            f"submission_id={records.submission_id} "
+            f"submission_id={submission_id} "
             f"viewer_url={receipt.viewer_url} "
             f"persistent_id={receipt.persistent_id}"
         )

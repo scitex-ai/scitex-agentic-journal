@@ -18,6 +18,7 @@ from typing import Final
 
 from django.http import HttpRequest, JsonResponse
 
+from .._records import RecordError
 from ._request_home import journal_request, request_home
 
 PENDING_HANDLERS: Final[tuple[str, ...]] = (
@@ -57,8 +58,7 @@ def load_example(request: HttpRequest) -> JsonResponse:
 
     * ``201`` ``{"ok": true, "submission_id": "example-project-mnist", ...}``
       on JSON requests.
-    * ``303`` redirect to the app index on form posts (the empty-state
-      button), so the browser lands on the populated archive.
+    * ``303`` redirect to the populated archive on form posts.
     * ``405`` on non-POST.
     * ``404`` when the example bundle is not installed server-side.
     * ``422`` when the example bundle manifest is malformed.
@@ -78,7 +78,7 @@ def load_example(request: HttpRequest) -> JsonResponse:
         except UploadConflict:
             return _reject("Journal storage is unavailable.", 503)
         receipt = _examples.load_example_project(home=request_home(request))
-    except _examples.ExampleConflict:
+    except (_examples.ExampleConflict, RecordError):
         return _reject(
             "Existing example content was preserved; loading was refused.", 409
         )
@@ -98,7 +98,7 @@ def load_example(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"ok": True, **receipt}, status=201)
     index = request.path
     index = index.removesuffix(EXAMPLE_LOAD_SUFFIX)
-    return HttpResponseRedirect(index, status=303)
+    return HttpResponseRedirect(f"{index}?section=archive", status=303)
 
 
 _MAX_BUNDLE_YAML_BYTES: Final[int] = 256 * 1024
@@ -318,9 +318,9 @@ def submit(request: HttpRequest) -> JsonResponse:
             persisted = persist_uploaded_verdict(
                 verdict, home=home, fingerprint=fingerprint
             )
-        except UploadConflict:
+        except (UploadConflict, RecordError):
             return _reject(
-                "Submission persistence conflicted; no record was overwritten.", 409
+                "Submission persistence conflicted; no record was overwritten. Check the saved submission before retrying.", 409
             )
         return JsonResponse(
             {"ok": True, "submission_id": persisted.submission_id},

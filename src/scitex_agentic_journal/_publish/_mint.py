@@ -24,7 +24,6 @@ A future manifest-schema bump may add a first-class ``title`` field.
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -63,10 +62,9 @@ class _MintContext:
 
 
 def _submission_home() -> Path:
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
+    from scitex_agentic_journal._records import journal_home
+
+    return journal_home()
 
 
 def _load_gate1_payload(submission_id: str, home: Path) -> dict:

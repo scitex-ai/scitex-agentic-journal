@@ -353,9 +353,15 @@ def check_main_claims(
             bad[cid] = f"{claim['state']}: {claim['reason']}"
         elif not (claim.get("graph") or {}).get("nodes"):
             bad[cid] = "supported but carries no evidence graph"
+    declared = {
+        cid: states[cid]["declared_exception"]
+        for cid in manifest["main_claims"]
+        if (states.get(cid) or {}).get("declared_exception")
+    }
     details = {
         "main_claims": manifest["main_claims"],
         "not_supported": bad,
+        "declared_by_hand": declared,
         "report_schema_version": report.get("schema_version"),
     }
     if bad:
@@ -370,7 +376,13 @@ def check_main_claims(
     return record(
         "main-claims-evidence",
         PASSED,
-        f"all {len(manifest['main_claims'])} main claim(s) are supported with an evidence graph",
+        f"all {len(manifest['main_claims'])} main claim(s) are supported with an evidence graph"
+        + (
+            f"; {len(declared)} rest on a step declared by hand and not re-run: "
+            f"{sorted(declared)}"
+            if declared
+            else ""
+        ),
         required=True,
         tool=tool,
         details=details,

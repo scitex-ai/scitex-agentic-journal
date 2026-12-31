@@ -6,6 +6,7 @@ import json
 
 import pytest
 from scitex_agentic_journal._bundle import seal_bundle, validate_bundle
+from scitex_agentic_journal._contracts import journal_schema, validate
 
 from tests.scitex_agentic_journal._contract_helpers import (
     REFERENCE_BUNDLE,
@@ -24,6 +25,40 @@ def _codes(path):
     return {f.code for f in validate_bundle(path).findings}
 
 
+@pytest.mark.parametrize("value", [None, [], "text", 1, False])
+def test_manifest_must_be_a_json_object(bundle, value):
+    # Arrange
+    (bundle / "submission.json").write_text(json.dumps(value), encoding="utf-8")
+    # Act
+    result = validate_bundle(bundle)
+    # Assert
+    assert (result.ok, [(f.path, f.code) for f in result.findings]) == (
+        False,
+        [("submission.json", "manifest-schema")],
+    )
+
+
+@pytest.mark.parametrize(
+    "path, code",
+    [
+        ("evidence-report.json", "evidence-report-schema"),
+        ("review-packet/review.json", "review-packet-schema"),
+    ],
+)
+@pytest.mark.parametrize("value", [None, [], "text", 1, False])
+def test_sealed_document_must_be_a_json_object(bundle, path, code, value):
+    # Arrange
+    (bundle / path).write_text(json.dumps(value), encoding="utf-8")
+    seal_bundle(bundle)
+    # Act
+    result = validate_bundle(bundle)
+    # Assert
+    assert (result.ok, [(f.path, f.code) for f in result.findings]) == (
+        False,
+        [(path, code)],
+    )
+
+
 def test_reference_bundle_is_valid():
     # Arrange
     path = REFERENCE_BUNDLE
@@ -40,6 +75,43 @@ def test_submission_id_is_derived_from_the_manifest_hash():
     sid = result.submission_id
     # Assert
     assert sid == f"aj-{result.manifest_sha256[:16]}"
+
+
+@pytest.mark.parametrize(
+    "parent", ["", "v1.0.0", "aj-0123456789ABCDEF", "aj-0123456789abcdef\n"]
+)
+def test_invalid_supersedes_names_the_manifest_field(bundle, parent):
+    # Arrange
+    manifest = read_manifest(bundle)
+    manifest["supersedes"] = parent
+    write_manifest(bundle, manifest)
+    original = (bundle / "submission.json").read_bytes()
+    # Act
+    schema_errors = validate(manifest, journal_schema("submission"))
+    result = validate_bundle(bundle)
+    # Assert
+    assert (
+        not schema_errors
+        and any(
+            f.code == "invalid-supersedes" and "aj-" in f.message
+            for f in result.findings
+        )
+        and (bundle / "submission.json").read_bytes() == original
+    )
+
+
+@pytest.mark.parametrize(
+    "fields", [{}, {"supersedes": None}, {"supersedes": "aj-0123456789abcdef"}]
+)
+def test_supersedes_is_optional_and_needs_no_local_parent(bundle, fields):
+    # Arrange
+    manifest = read_manifest(bundle)
+    manifest.pop("supersedes", None)
+    write_manifest(bundle, {**manifest, **fields})
+    # Act
+    result = validate_bundle(bundle)
+    # Assert
+    assert result.ok, result.findings
 
 
 def test_unlisted_file_is_refused(bundle):
@@ -279,3 +351,102 @@ def test_a_finding_does_not_quote_a_whole_graph(bundle):
     longest = max(len(f.message) for f in validate_bundle(bundle).findings)
     # Assert
     assert longest < 600
+
+
+BY_HAND = {"reason": "The scan was read by eye.", "steps": ["read_scan"]}
+
+
+def _declare_first_supported(bundle, *, in_packet):
+    """One supported claim rests on a step declared by hand (report 1.7.0)."""
+    packet = json.loads((bundle / "review-packet/review.json").read_text())
+    cid = packet["supported"][0]["claim_id"]
+
+    def declare(report):
+        report["schema_version"] = "1.7.0"
+        claim = next(c for c in report["claims"] if c["claim_id"] == cid)
+        claim["declared_exception"] = BY_HAND
+
+    def move(packet):
+        packet["schema_version"] = "1.6.0"
+        entry = packet["supported"].pop(0)
+        packet["declared"] = [
+            {
+                **entry,
+                "state": "declared_exception",
+                "reason": BY_HAND["reason"],
+                "declared_exception": BY_HAND,
+            }
+        ]
+        packet["counts"]["supported"] -= 1
+        packet["counts"]["declared_exception"] = 1
+
+    def keep(packet):
+        packet["schema_version"] = "1.6.0"
+        packet["supported"][0]["declared_exception"] = BY_HAND
+
+    _rewrite_listed(bundle, "evidence-report.json", declare)
+    _rewrite_listed(bundle, "review-packet/review.json", move if in_packet else keep)
+
+
+def test_a_claim_declared_by_hand_is_accepted_in_its_own_list(bundle):
+    # Arrange
+    _declare_first_supported(bundle, in_packet=True)
+    # Act
+    findings = validate_bundle(bundle).findings
+    # Assert
+    assert findings == []
+
+
+def test_a_claim_declared_by_hand_may_not_be_listed_as_supported(bundle):
+    # Arrange
+    _declare_first_supported(bundle, in_packet=False)
+    # Act
+    codes = _codes(bundle)
+    # Assert
+    assert codes == {"packet-report-state", "packet-inspection-flag", "packet-report-field"}
+
+
+def _add_report_field(bundle, field, *, packet_value=None):
+    """The provider writes ``field`` into the first supported claim's report."""
+    packet = json.loads((bundle / "review-packet/review.json").read_text())
+    cid = packet["supported"][0]["claim_id"]
+
+    def add(report):
+        next(c for c in report["claims"] if c["claim_id"] == cid)[field] = {"a": 1}
+
+    _rewrite_listed(bundle, "evidence-report.json", add)
+    if packet_value is not None:
+        _rewrite_listed(
+            bundle,
+            "review-packet/review.json",
+            lambda p: p["supported"][0].update({field: packet_value}),
+        )
+
+
+def test_the_packet_may_leave_out_a_field_its_format_does_not_have(bundle):
+    # Arrange
+    _add_report_field(bundle, "environment")
+    # Act
+    findings = validate_bundle(bundle).findings
+    # Assert
+    assert findings == []
+
+
+def test_the_packet_may_not_change_a_field_its_format_does_not_have(bundle):
+    # Arrange
+    _add_report_field(bundle, "environment", packet_value={"a": 2})
+    # Act
+    codes = _codes(bundle)
+    # Assert
+    assert codes == {"packet-report-field"}
+
+
+def test_the_packet_may_not_leave_out_a_field_its_format_has(bundle):
+    # Arrange
+    _rewrite_listed(
+        bundle, "review-packet/review.json", lambda p: p["supported"][0].pop("reason")
+    )
+    # Act
+    codes = _codes(bundle)
+    # Assert
+    assert codes & {"packet-report-field", "review-packet-schema"}

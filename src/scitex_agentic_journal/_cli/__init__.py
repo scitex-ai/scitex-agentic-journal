@@ -10,19 +10,15 @@ Top-level conventions (audited by ``scitex-dev ecosystem audit-all``):
 - A canonical opening line ``scitex-agentic-journal (vX.Y.Z) — …`` is
   printed in ``--help`` so the user sees the active version without
   needing ``--version``.
-- ``--json`` is a universal flag for machine-readable output. Today it
-  switches the help epilog into a JSON shape; subcommands inherit the
-  flag and will switch their own output format as they get implemented.
+- ``--json`` alone prints the command tree. Commands that declare
+  ``--json`` also accept it before the command name.
 - ``--help-recursive`` prints the full subcommand tree's help so
   agents can introspect the surface in one call.
 - Mutating verbs (``publish``) carry ``--dry-run`` and ``--yes/-y``.
-- A ``config-path`` fallback is documented in the help epilog so the
-  audit's §6b rule passes (we mention ``$SCITEX_AGENTIC_JOURNAL_CONFIG``
-  and ``~/.scitex/agentic-journal/config.yaml``).
-- ``info list-python-apis`` enumerates the importable Python surface
-  (§1a). ``mcp list-tools`` enumerates the MCP tools that the optional
-  ``[mcp]`` extra exposes (§1a); today the list is empty until the
-  MCP server lands post-MVP.
+- The help epilog explains where the CLI stores local records.
+- ``list-python-apis`` lists names from importable modules.
+  ``mcp list-tools`` uses the optional ``[mcp]`` extra to discover
+  implemented tools without calling a journal handler.
 
 Pipeline subcommands delegate to the implemented submission, review, decision
 and publication modules. Execution depends on their inputs and configured
@@ -34,16 +30,18 @@ from __future__ import annotations
 import importlib
 import json
 import pkgutil
-import sys
-from typing import Iterable
+from collections.abc import Iterable
 
 import click
+import scitex_logging as _logging
 
 from scitex_agentic_journal import __version__
 
+_logger = _logging.getLogger(__name__)
+
 _CANONICAL_HEADER = (
-    f"scitex-agentic-journal (v{__version__}) — ARA-native AI-reviewed "
-    "open publishing on top of Clew."
+    f"scitex-agentic-journal (v{__version__}) — "
+    "Check submission evidence and file existing review reports."
 )
 
 # IMPORTANT: keep the literal ``v{__version__}`` token here so the
@@ -53,38 +51,41 @@ _CANONICAL_HEADER = (
 # always tracks the installed distribution.
 _HELP_EPILOG = (
     f"scitex-agentic-journal v{__version__}. "
-    "Configuration is read from $SCITEX_AGENTIC_JOURNAL_CONFIG, then "
-    "./config.yaml, then ~/.scitex/agentic-journal/config.yaml. Run "
+    "Set $SCITEX_AGENTIC_JOURNAL_HOME to choose where records are stored "
+    "(default: ~/.scitex/agentic-journal). The CLI does not load config.yaml "
+    "or use $SCITEX_AGENTIC_JOURNAL_CONFIG for its settings. Run "
     "`scitex-agentic-journal --help-recursive` for the full subcommand "
-    "tree. Add `--json` for machine-readable output."
+    "tree. Use `--json` alone to inspect command options."
 )
 
 
 def _emit_help_recursive(ctx: click.Context) -> None:
     """Print the full subcommand tree's help text to stdout."""
-    root_cmd = ctx.find_root().command
-    root_info = ctx.find_root().info_name or "scitex-agentic-journal"
 
-    def _walk(cmd: click.Command, name_path: list[str]) -> None:
-        with click.Context(cmd, info_name=name_path[-1], parent=None) as sub_ctx:
-            click.echo("$ " + " ".join(name_path) + " --help")
-            click.echo(cmd.get_help(sub_ctx))
-            click.echo("")
-            if isinstance(cmd, click.Group):
-                for child_name in sorted(cmd.commands):
-                    child = cmd.commands[child_name]
-                    if getattr(child, "hidden", False):
-                        continue
-                    _walk(child, name_path + [child_name])
+    def _walk(current: click.Context) -> None:
+        click.echo(f"$ {current.command_path} --help")
+        click.echo(current.get_help())
+        click.echo("")
+        cmd = current.command
+        if isinstance(cmd, click.Group):
+            for name, child in sorted(cmd.commands.items()):
+                if child.hidden:
+                    continue
+                with click.Context(child, info_name=name, parent=current) as sub_ctx:
+                    _walk(sub_ctx)
 
-    _walk(root_cmd, [root_info])
+    _walk(ctx.find_root())
 
 
 def _emit_help_json(cmd: click.Command, name: str) -> None:
     """Print the help payload as JSON for agent / tool consumption."""
 
+    help_names = click.get_current_context().help_option_names
+
     def _serialise(c: click.Command, cmd_name: str) -> dict:
-        with click.Context(c, info_name=cmd_name, parent=None) as sub_ctx:
+        with click.Context(
+            c, info_name=cmd_name, help_option_names=help_names
+        ) as sub_ctx:
             payload: dict = {
                 "name": cmd_name,
                 "help": c.get_short_help_str(),
@@ -93,6 +94,7 @@ def _emit_help_json(cmd: click.Command, name: str) -> None:
                     {
                         "name": p.name,
                         "opts": list(getattr(p, "opts", []) or []),
+                        "secondary_opts": list(getattr(p, "secondary_opts", []) or []),
                         "help": getattr(p, "help", None) or "",
                         "is_flag": bool(getattr(p, "is_flag", False)),
                         "required": bool(getattr(p, "required", False)),
@@ -120,6 +122,27 @@ class _AgenticJournalGroup(click.Group):
     canonical line.
     """
 
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        # An unknown option can fail before Click has bound the first flag.
+        leading_json = args[:1] == ["--json"]
+        try:
+            return super().parse_args(ctx, args)
+        except click.UsageError as exc:
+            if leading_json:
+                _JsonCommand._abort(exc)
+            raise
+
+    def invoke(self, ctx: click.Context) -> object:
+        # Click can reparse an unknown command starting with a dash.
+        # Preserve the original flag so a literal after -- stays literal.
+        as_json = ctx.params.get("as_json")
+        try:
+            return super().invoke(ctx)
+        except click.UsageError as exc:
+            if as_json:
+                _JsonCommand._abort(exc)
+            raise
+
     def format_help_text(
         self, ctx: click.Context, formatter: click.HelpFormatter
     ) -> None:
@@ -132,7 +155,8 @@ class _AgenticJournalGroup(click.Group):
 @click.group(
     cls=_AgenticJournalGroup,
     help=(
-        "ARA-native AI-reviewed open publishing on top of Clew. "
+        "Use `admission evaluate` to check a submitted bundle and "
+        "`reviews ingest` to file an existing report for a saved preprint. "
         "See `scitex-agentic-journal <subcommand> --help`."
     ),
     epilog=_HELP_EPILOG,
@@ -148,9 +172,8 @@ class _AgenticJournalGroup(click.Group):
     is_flag=True,
     default=False,
     help=(
-        "Emit help / status output as JSON so agents and other tools "
-        "can parse it. Subcommands inherit this flag and switch their "
-        "output format when they ship."
+        "Print the command tree as JSON. To request JSON results, "
+        "choose a command that lists --json in its own help."
     ),
 )
 @click.option(
@@ -159,8 +182,8 @@ class _AgenticJournalGroup(click.Group):
     is_flag=True,
     default=False,
     help=(
-        "Print --help for every subcommand of the tree, in order, so "
-        "agents can introspect the full surface in one call."
+        "Print help for every command without running it. "
+        "Combine with --json to get the entire command tree as JSON."
     ),
 )
 @click.pass_context
@@ -169,11 +192,11 @@ def main(ctx: click.Context, as_json: bool, help_recursive: bool) -> None:
     ctx.ensure_object(dict)
     ctx.obj["as_json"] = as_json
     ctx.obj["help_recursive"] = help_recursive
+    if as_json and (help_recursive or ctx.invoked_subcommand is None):
+        _emit_help_json(ctx.command, ctx.info_name or "scitex-agentic-journal")
+        ctx.exit(0)
     if help_recursive:
         _emit_help_recursive(ctx)
-        ctx.exit(0)
-    if as_json and ctx.invoked_subcommand is None:
-        _emit_help_json(ctx.command, ctx.info_name or "scitex-agentic-journal")
         ctx.exit(0)
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
@@ -214,7 +237,10 @@ register_publish_command(main)
 
 # Contract-based path (design 01): `bundle`, `admission`, `preprint`,
 # `reviews` groups. Lives in `_cli._contract`.
-from scitex_agentic_journal._cli._contract import register_contract_commands
+from scitex_agentic_journal._cli._contract import (
+    _JsonCommand,
+    register_contract_commands,
+)
 
 register_contract_commands(main)
 
@@ -246,43 +272,37 @@ from scitex_agentic_journal._cli._gui import register_gui_command
 register_gui_command(main)
 
 
-@main.command(name="list-python-apis")
+@main.command(name="list-python-apis", cls=_JsonCommand)
 @click.option(
     "-v",
     "--verbose",
     count=True,
     default=0,
-    help="Increase verbosity (-v, -vv, -vvv).",
+    help="Accepted for compatibility. Does not change the listing.",
 )
 @click.option(
     "--json",
-    "as_json_local",
+    "as_json",
     is_flag=True,
     default=False,
-    help=(
-        "Emit machine-readable JSON output. Required by §1a / §2 for "
-        "every `list` verb (read verbs MUST support --json)."
-    ),
+    help="Return sorted module:name entries in the apis array of a JSON object.",
 )
-@click.pass_context
-def list_python_apis(
-    ctx: click.Context, verbose: int, as_json_local: bool
-) -> None:
-    """List every importable Python API exposed by this package.
+def list_python_apis(verbose: int, as_json: bool) -> None:
+    """List Python names from modules that can be imported.
 
-    The audit (§1a) requires this command at the top level so agents
-    can discover the public surface without combing the source tree.
+    Entries use module:name and include internal modules. Optional
+    modules may be absent when their dependencies are unavailable.
 
     Example:
 
+    \b
       $ scitex-agentic-journal list-python-apis
-      $ scitex-agentic-journal list-python-apis -vv --json
+      $ scitex-agentic-journal list-python-apis --json
     """
     del verbose  # currently unused; accepted for ecosystem-CLI parity.
     apis = list(_iter_python_api_names("scitex_agentic_journal"))
     apis.sort()
-    root_obj = ctx.find_root().obj or {}
-    if as_json_local or root_obj.get("as_json"):
+    if as_json:
         click.echo(json.dumps({"apis": apis}, indent=2))
         return
     for name in apis:
@@ -300,17 +320,16 @@ def _iter_python_api_names(root_pkg: str) -> Iterable[str]:
     if pkg_path is None:
         return
     for info in pkgutil.walk_packages(pkg_path, prefix=f"{root_pkg}."):
-        # Skip private modules; the public surface is what we audit.
+        # Include single-underscore implementation modules, skip dunder modules.
         leaf = info.name.rsplit(".", 1)[-1]
-        if leaf.startswith("_") and leaf != "__init__":
-            # Allow modules whose name starts with one underscore (the
-            # SciTeX convention for "internal package, re-exported via
-            # the package __init__") — but skip dunder modules.
-            if leaf.startswith("__"):
-                continue
+        if leaf.startswith("__") and leaf != "__init__":
+            continue
         try:
             mod = importlib.import_module(info.name)
-        except Exception:  # pragma: no cover - best-effort introspection
+        except Exception:  # best-effort discovery of optional modules
+            _logger.debug(
+                "Skipping module %s during API discovery", info.name, exc_info=True
+            )
             continue
         yield from _public_names(mod)
 
@@ -329,29 +348,27 @@ def _public_names(mod) -> Iterable[str]:
 
 @main.group(name="mcp")
 def mcp() -> None:
-    """MCP server commands (optional ``[mcp]`` extra)."""
+    """Inspect available MCP tools (optional [mcp] extra)."""
 
 
-@mcp.command(name="list-tools")
+@mcp.command(name="list-tools", cls=_JsonCommand)
 @click.option(
     "--json",
-    "as_json_local",
+    "as_json",
     is_flag=True,
     default=False,
-    help=(
-        "Emit machine-readable JSON output. Required by §1a / §2 for "
-        "every `list` verb."
-    ),
+    help="Include tool descriptions and input schemas in JSON.",
 )
-@click.pass_context
-def mcp_list_tools(ctx: click.Context, as_json_local: bool) -> None:
+def mcp_list_tools(as_json: bool) -> None:
     """List the MCP tools this package exposes.
 
-    Query the real in-memory FastMCP schema for implemented handlers only.
-    Requires the optional [mcp] extra; no journal handler is executed.
+    This command lists tool names and does not read submissions.
+    It requires the optional [mcp] extra. For a local lookup example,
+    run scitex-agentic-journal skills get 31_mcp-and-agents.
 
     Example:
 
+    \b
       $ scitex-agentic-journal mcp list-tools
       $ scitex-agentic-journal mcp list-tools --json
     """
@@ -360,13 +377,14 @@ def mcp_list_tools(ctx: click.Context, as_json_local: bool) -> None:
     try:
         tools = list_implemented_tools()
     except ImportError as exc:
-        raise click.ClickException("Install scitex-agentic-journal[mcp] for MCP discovery.") from exc
-    root_obj = ctx.find_root().obj or {}
-    if as_json_local or root_obj.get("as_json"):
+        raise click.ClickException(
+            "Run python -m pip install 'scitex-agentic-journal[mcp]'"
+        ) from exc
+    if as_json:
         click.echo(json.dumps({"tools": tools}, indent=2))
         return
     if not tools:
-        click.echo("(no MCP tools registered — see post-MVP roadmap)")
+        click.echo("(no MCP tools registered)")
         return
     for tool in tools:
         click.echo(tool["name"])
@@ -386,79 +404,52 @@ register_skills_commands(main)
 
 
 # ---------------------------------------------------------------------------
-# Shell completion (install-shell-completion + print-shell-completion).
-#
-# The audit (§1a) requires both commands at the top level so
-# `<pkg> <TAB>` produces something. We wire them via the canonical
-# helper exposed by scitex-dev. If for any reason scitex-dev is not
-# importable in this environment, we degrade to local stubs that
-# return the same exit codes so the surface stays present and
-# discoverable by agents (the install path itself is a no-op in that
-# fallback).
-# ---------------------------------------------------------------------------
+# Keep both commands discoverable if the completion helper cannot load.
+
+
+def _attach_completion_fallback(group: click.Group) -> None:
+    shells = click.Choice(["bash", "zsh", "fish"], case_sensitive=False)
+
+    def unavailable(shell: str | None, legacy_shell: str | None) -> None:
+        if shell and legacy_shell:
+            raise click.UsageError("Specify the shell only once.")
+        target = shell or legacy_shell or "bash"
+        raise click.ClickException(
+            f"Shell completion for {target} is unavailable. "
+            "Check that scitex-dev is installed and importable."
+        )
+
+    @group.command(name="print-shell-completion")
+    @click.option("--shell", type=shells, help="Target shell. Default: bash.")
+    @click.argument("legacy_shell", type=shells, required=False)
+    def print_shell_completion(shell: str | None, legacy_shell: str | None) -> None:
+        """Print the completion script (requires scitex-dev)."""
+        unavailable(shell, legacy_shell)
+
+    @group.command(name="install-shell-completion")
+    @click.option("--shell", type=shells, help="Target shell. Default: bash.")
+    @click.argument("legacy_shell", type=shells, required=False)
+    @click.option(
+        "--dry-run/--no-dry-run",
+        default=False,
+        expose_value=False,
+        help="Preview without writing files.",
+    )
+    @click.option(
+        "--yes", "-y", is_flag=True, expose_value=False, help="Skip confirmation."
+    )
+    def install_shell_completion(shell: str | None, legacy_shell: str | None) -> None:
+        """Install shell completion (requires scitex-dev)."""
+        unavailable(shell, legacy_shell)
+
 
 try:
     from scitex_dev._cli._completion import attach_shell_completion
 
     attach_shell_completion(main, prog_name="scitex-agentic-journal")
 except Exception:  # pragma: no cover - degraded path
-
-    @main.command(name="print-shell-completion")
-    @click.argument(
-        "shell",
-        type=click.Choice(["bash", "zsh", "fish"], case_sensitive=False),
-    )
-    def print_shell_completion(shell: str) -> None:
-        """Print the shell-completion script (degraded fallback).
-
-        Wires via `scitex_dev._cli._completion.attach_shell_completion`
-        when scitex-dev is importable; this fallback stub keeps the
-        command surface present so agents introspecting the CLI do not
-        see it disappear.
-
-        Example:
-
-          $ scitex-agentic-journal print-shell-completion bash
-        """
-        click.echo(
-            f"# scitex-dev._cli._completion is not available — "
-            f"completion script for {shell} unavailable in this env."
-        )
-
-    @main.command(name="install-shell-completion")
-    @click.argument(
-        "shell",
-        type=click.Choice(["bash", "zsh", "fish"], case_sensitive=False),
-    )
-    @click.option(
-        "--dry-run/--no-dry-run",
-        default=False,
-        show_default=True,
-        help="Print what would be done without modifying the shell config.",
-    )
-    @click.option(
-        "--yes",
-        "-y",
-        "assume_yes",
-        is_flag=True,
-        default=False,
-        help="Assume yes to confirmation prompts.",
-    )
-    def install_shell_completion(
-        shell: str, dry_run: bool, assume_yes: bool
-    ) -> None:
-        """Install the shell-completion script (degraded fallback).
-
-        Example:
-
-          $ scitex-agentic-journal install-shell-completion bash --dry-run
-          $ scitex-agentic-journal install-shell-completion zsh --yes
-        """
-        del dry_run, assume_yes
-        raise click.ClickException(
-            "scitex-dev._cli._completion is not importable — install "
-            f"`scitex-dev` to enable shell-completion install for {shell}."
-        )
+    _logger.debug("Using fallback shell completion commands", exc_info=True)
+    _attach_completion_fallback(main)
 
 
 if __name__ == "__main__":  # pragma: no cover

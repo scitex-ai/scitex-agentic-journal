@@ -40,7 +40,7 @@ def verdict_to_status(verdict: str | None) -> ReReviewStatus:
     chip. We never raise — a future M3 verdict the hub does not know
     about must still produce a valid badge.
     """
-    if verdict is None:
+    if not isinstance(verdict, str):
         return "stale"
     return _VERDICT_TO_STATUS.get(verdict, "stale")
 

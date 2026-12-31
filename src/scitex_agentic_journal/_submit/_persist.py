@@ -11,14 +11,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import secrets
-import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from scitex_agentic_journal._records import RecordError, submission_sha256
+from scitex_agentic_journal._records import (
+    RecordError,
+    journal_home,
+    record_lock,
+    submission_sha256,
+    write_text_atomic,
+)
 from scitex_agentic_journal._submit._ids import validate_submission_id
 from scitex_agentic_journal._submit._loader import SubmissionLoadError
 from scitex_agentic_journal._submit._orchestrate import Gate1Verdict
@@ -50,10 +54,7 @@ class PersistedSubmission:
 
 
 def _submission_home() -> Path:
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
+    return journal_home()
 
 
 def _mint_submission_id(now: datetime | None = None, key: str | None = None) -> str:
@@ -74,10 +75,10 @@ def _verdict_to_jsonable(verdict: Gate1Verdict) -> dict:
     submission = verdict.submission
     return {
         "submission": {
-            "bundle_dir": str(submission.bundle_dir),
+            "bundle_dir": str(Path(submission.bundle_dir).absolute()),
             "orcid_id": submission.orcid_id,
             "code_repo_url": submission.code_repo_url,
-            "clew_project_dir": str(submission.clew_project_dir),
+            "clew_project_dir": str(Path(submission.clew_project_dir).absolute()),
         },
         "orcid_record": asdict(verdict.orcid_record),
         "code_repo": {
@@ -85,31 +86,12 @@ def _verdict_to_jsonable(verdict: Gate1Verdict) -> dict:
             "head_subject": verdict.code_repo_head_subject,
         },
         "clew_verification": {
-            "project_dir": str(verdict.clew_verification.project_dir),
+            "project_dir": str(Path(verdict.clew_verification.project_dir).absolute()),
             "green_claims": list(verdict.clew_verification.green_claims),
             "red_claims": list(verdict.clew_verification.red_claims),
             "total_claims": verdict.clew_verification.total_claims,
         },
     }
-
-
-def _write_json_atomic(path, payload):
-    """Commit a record only after its complete serialized bytes are flushed."""
-    descriptor, name = tempfile.mkstemp(prefix=".gate1-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, indent=2, sort_keys=True, allow_nan=False)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)
-        if hasattr(os, "O_DIRECTORY"):
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-    finally:
-        Path(name).unlink(missing_ok=True)
 
 
 def persist_verdict(
@@ -168,13 +150,35 @@ def persist_verdict(
             )
         except (RecordError, OSError) as e:
             raise SubmissionLoadError(str(e)) from e
-    root = home if home is not None else _submission_home()
+    root = journal_home(home).absolute()
     submission_id = validate_submission_id(
         submission_id or _mint_submission_id(now=now, key=key)
     )
     record_dir = root / "submissions" / submission_id
     record_dir.mkdir(parents=True, exist_ok=True)
     record_path = record_dir / GATE1_RECORD_FILENAME
+    with record_lock(record_dir, unchanged=(record_path,)):
+        payload = gate_payload(verdict, submission_id, now, key)
+        if payload["assets_sha256"] != assets_sha256:
+            raise SubmissionLoadError(
+                "Submission changed. Check the files and submit again."
+            )
+        write_text_atomic(
+            record_path, json.dumps(payload, indent=2, sort_keys=True, allow_nan=False)
+        )
+    return PersistedSubmission(
+        submission_id=submission_id,
+        record_path=record_path,
+        record_dir=record_dir,
+    )
+
+
+def gate_payload(verdict, submission_id, now, key):
+    """Read the actual submitted inputs inside the destination lock."""
+    submission = verdict.submission
+    assets_sha256 = submission_sha256(
+        submission.bundle_dir, submission.clew_project_dir
+    )
     payload = {
         "submission_id": submission_id,
         "gate": "gate1",
@@ -185,9 +189,4 @@ def persist_verdict(
     }
     if key is not None:
         payload["bundle_sha256"] = key
-    _write_json_atomic(record_path, payload)
-    return PersistedSubmission(
-        submission_id=submission_id,
-        record_path=record_path,
-        record_dir=record_dir,
-    )
+    return payload

@@ -3,7 +3,7 @@ name: pr-ci
 # Consolidated PR-only CI gate. Runs the per-PR validation suite as a
 # single workflow so the cancel-in-progress concurrency group, path
 # filters, and uv cache apply uniformly. Post-merge validation lives
-# in release-ci.yml.
+# in ci.yml.
 #
 # L1 concurrency — cancel superseded PR runs.
 # L3 path filters — skip docs/skills/examples/markdown-only PRs.
@@ -33,7 +33,7 @@ concurrency:
 jobs:
   import-smoke:
     name: import-smoke-on-ubuntu-py3-12
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install uv
@@ -53,7 +53,7 @@ jobs:
         run: .venv/bin/scitex-agentic-journal --help
   dep-hygiene-smoke:
     name: dep-hygiene-smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install uv
@@ -72,7 +72,7 @@ jobs:
 
   tests:
     name: pytest-matrix-on-ubuntu-py${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -109,7 +109,7 @@ jobs:
 
   audit:
     name: audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

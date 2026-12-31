@@ -56,6 +56,54 @@ def test_build_bundle_threads_persistent_id_through(tmp_path: Path) -> None:
 # ----- LocalFilesystemLivePaperPort.publish --------------------------------
 
 
+def test_local_handoff_relative_home_returns_saved_file_uri(
+    tmp_path: Path, process
+) -> None:
+    # Arrange
+    process.chdir(tmp_path)
+    home = Path("local copies")
+    port = LocalFilesystemLivePaperPort(home=home)
+    path = Path.cwd() / home / PUBLISHED_DIRNAME / SUBMISSION_ID / BUNDLE_FILENAME
+    bundle = LivePaperBundle(
+        submission_id=SUBMISSION_ID,
+        persistent_id="local-example",
+        manuscript_dir=tmp_path / "bundle",
+        review_record_id="sha256:" + "a" * 64,
+        decision_record_id="sha256:" + "b" * 64,
+    )
+    # Act
+    receipt = port.publish(bundle)
+    # Assert
+    assert path.is_file() and receipt.viewer_url == path.as_uri()
+
+
+def test_local_handoff_replacement_preserves_open_reader(tmp_path: Path) -> None:
+    # Arrange
+    port = LocalFilesystemLivePaperPort(home=tmp_path)
+    path = tmp_path / PUBLISHED_DIRNAME / SUBMISSION_ID / BUNDLE_FILENAME
+    path.parent.mkdir(parents=True)
+    path.write_text('{"persistent_id": "previous"}', encoding="utf-8")
+    bundle = LivePaperBundle(
+        submission_id=SUBMISSION_ID,
+        persistent_id="local-example",
+        manuscript_dir=tmp_path / "bundle",
+        review_record_id="sha256:" + "a" * 64,
+        decision_record_id="sha256:" + "b" * 64,
+    )
+    # Act
+    with path.open(encoding="utf-8") as reader:
+        receipt = port.publish(bundle)
+        previous = json.load(reader)
+    current = json.loads(path.read_text(encoding="utf-8"))
+    # Assert
+    assert (
+        previous["persistent_id"] == "previous"
+        and current["persistent_id"] == bundle.persistent_id
+        and receipt.viewer_url == path.as_uri()
+        and path.stat().st_mode & 0o077 == 0
+    )
+
+
 def test_local_port_publish_writes_bundle_json_under_published(
     tmp_path: Path,
 ) -> None:

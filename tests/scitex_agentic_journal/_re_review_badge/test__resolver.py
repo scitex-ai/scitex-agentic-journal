@@ -13,11 +13,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scitex_agentic_journal._re_review_badge import (
-    BADGE_REVIEWER_PREFIX,
-    ReReviewBadge,
-    resolve_badge_for_paper,
-)
+import pytest
+
+from scitex_agentic_journal import resolve_badge_for_paper
+from scitex_agentic_journal._re_review_badge import BADGE_REVIEWER_PREFIX, ReReviewBadge
 
 
 _PERSISTENT_ID = "scitex-aj-20260613-sample-paper-a1b2c3"
@@ -164,6 +163,22 @@ def test_resolver_returns_none_when_matching_submission_has_no_decision(
 # ----- happy path -----------------------------------------------------------
 
 
+def test_readme_badge_uses_local_persistent_id(tmp_path: Path) -> None:
+    # Arrange
+    readme = Path(__file__).resolve().parents[3] / "README.md"
+    _write_persistent_id_json(tmp_path)
+    _write_decision_json(tmp_path, verdict="accept")
+    # Act
+    example = readme.read_text(encoding="utf-8")
+    badge = resolve_badge_for_paper(_PERSISTENT_ID, home=tmp_path)
+    # Assert
+    assert (
+        f'resolve_badge_for_paper("{_PERSISTENT_ID}")' in example
+        and badge is not None
+        and badge.status == "verified"
+    )
+
+
 def test_resolver_returns_re_review_badge_on_accept(tmp_path: Path) -> None:
     # Arrange
     home = tmp_path
@@ -174,6 +189,20 @@ def test_resolver_returns_re_review_badge_on_accept(tmp_path: Path) -> None:
     badge = resolve_badge_for_paper(_PERSISTENT_ID, home=home)
     # Assert
     assert isinstance(badge, ReReviewBadge)
+
+
+@pytest.mark.parametrize("verdict", [["accept"], {"value": "reject"}])
+def test_resolver_marks_non_string_verdict_stale(tmp_path: Path, verdict) -> None:
+    # Arrange
+    _write_persistent_id_json(tmp_path)
+    decision = tmp_path / "submissions" / _SUBMISSION_ID / "decision.json"
+    decision.write_text(
+        json.dumps({"record": {"verdict": verdict}}), encoding="utf-8"
+    )
+    # Act
+    badge = resolve_badge_for_paper(_PERSISTENT_ID, home=tmp_path)
+    # Assert
+    assert badge.status == "stale"
 
 
 def test_resolver_status_is_verified_on_accept(tmp_path: Path) -> None:

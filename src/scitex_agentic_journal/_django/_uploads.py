@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 
 from django.core.files import locks
 
-from scitex_agentic_journal._records import tree_sha256
+from scitex_agentic_journal._records import record_temporaries, resume_copy, tree_sha256
 from scitex_agentic_journal._submit._persist import PersistedSubmission, persist_verdict
 
 
@@ -55,7 +53,6 @@ def persist_uploaded_verdict(verdict, *, home, fingerprint):
     descriptor = os.open(
         lock_path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600
     )
-    snapshot = None
     with os.fdopen(descriptor, "a+b") as lock:
         if not locks.lock(lock, locks.LOCK_EX | locks.LOCK_NB):
             raise UploadConflict("This upload is already being persisted; retry later")
@@ -95,7 +92,10 @@ def persist_uploaded_verdict(verdict, *, home, fingerprint):
                         "Existing submission assets changed; nothing was overwritten"
                     )
                 return PersistedSubmission(identifier, record_path, record_dir)
-            if record_dir.exists() and any(record_dir.iterdir()):
+            if record_dir.exists() and set(record_dir.iterdir()) - {
+                record_dir / ".lock",
+                *record_temporaries(record_path),
+            }:
                 raise UploadConflict(
                     "Incomplete submission records need recovery; nothing was overwritten"
                 )
@@ -107,8 +107,19 @@ def persist_uploaded_verdict(verdict, *, home, fingerprint):
                 verdict.clew_verification.project_dir.resolve().relative_to(source)
             )
             original_hash = _tree_hash(source)
-            snapshot = Path(tempfile.mkdtemp(prefix=f"{identifier}-", dir=assets))
-            shutil.copytree(source, snapshot, dirs_exist_ok=True, symlinks=True)
+            snapshot = assets / identifier
+            staging = assets / f".{identifier}.staging"
+            if snapshot.is_symlink() or staging.is_symlink():
+                raise UploadConflict(
+                    "Keep the files and ask the administrator to check the upload"
+                )
+            if not snapshot.exists():
+                resume_copy(source, staging)
+                if _tree_hash(staging) != original_hash:
+                    raise UploadConflict(
+                        "Uploaded assets changed. Check the files and retry."
+                    )
+                staging.rename(snapshot)
             if (
                 _tree_hash(snapshot) != original_hash
                 or _tree_hash(source) != original_hash
@@ -142,10 +153,6 @@ def persist_uploaded_verdict(verdict, *, home, fingerprint):
                     os.fsync(parent)
                 finally:
                     os.close(parent)
-            # Preserve the snapshot if a record commit is interrupted: a record
-            # may already refer to it, and retaining an orphan is safer than a
-            # dangling persisted input path.
-            snapshot = None
             return persist_verdict(
                 saved,
                 home=home,
@@ -155,5 +162,3 @@ def persist_uploaded_verdict(verdict, *, home, fingerprint):
             )
         finally:
             locks.unlock(lock)
-            if snapshot is not None:
-                shutil.rmtree(snapshot)

@@ -2,6 +2,43 @@
 
 All notable changes to `scitex-agentic-journal` are documented in this file.
 
+## [Unreleased]
+
+## [0.8.0] - 2027-01-01
+
+### Added
+
+- Choose or paste `bundle.yaml` and select multiple text files in the browser.
+  The form names oversized files and flags possible ORCID and repository URL
+  mistakes before submission.
+- The quick start shows how to validate the sample without submitting it,
+  find a receipt after submission and check the saved copy.
+
+### Changed
+
+- Command errors with `--json` include a reason and an exit code for scripts.
+  Run `scitex-agentic-journal submit --help` for an example.
+- Bundle validation now checks the format of `supersedes` when reading new
+  and archived bundles. An empty string or version label triggers
+  `invalid-supersedes`. Use the previous submission ID for a revision.
+  For a first submission omit the field or use `null`. Correct a working
+  copy because changing the manifest changes the submission ID.
+
+### Fixed
+
+- If copying files or saving a receipt stops midway, resubmit the same files.
+  The journal checks the saved copy and completes the submission without
+  creating a duplicate. Retrying an interrupted review restores missing comments.
+- A decision based on an outdated review or decision can no longer overwrite
+  newer work. Admission checks started in the same second keep separate records.
+- `bundle validate` refused every submission made with a current Live Paper or Clew. The journal
+  now knows evidence report 1.7.0 and review packet 1.6.0, and no longer asks the packet for
+  report fields that the packet format does not have.
+- A main claim that rests on a step declared by hand is named in the admission record. The
+  packet must list it under `declared`, not under `supported`, with the reason of the declaration;
+  the counts of the packet must be the numbers of claims it lists.
+- The archive of open reviews can be imported on Python 3.10; it used a name that came with Python 3.11.
+
 ## [0.7.0] — 2026-12-25
 
 ### Added

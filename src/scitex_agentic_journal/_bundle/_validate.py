@@ -30,7 +30,15 @@ from scitex_agentic_journal._contracts import (
     vendored_entry,
     vendored_schema,
 )
-from scitex_agentic_journal._records import canonical_json, file_sha256, sha256_hex
+from scitex_agentic_journal._records import (
+    canonical_json,
+    file_sha256,
+    is_submission_id,
+    record_lock,
+    record_temporaries,
+    sha256_hex,
+    write_text_atomic,
+)
 
 MANIFEST = "submission.json"
 EVIDENCE_REPORT = "evidence-report.json"
@@ -43,6 +51,12 @@ LIVE_PAPER = "scitex-live-paper"
 PACKET_SCHEMA_FILE = "review-packet.schema.json"
 REPORT_SCHEMA_FILE = "evidence-report.schema.json"
 SUPPORTED = "supported"
+#: A supported claim with a step declared by hand and not re-run (packet 1.6.0).
+DECLARED = "declared_exception"
+#: The states of a packet that are counted; a newer format may count others too.
+STATES = ("not_supported", "not_checkable", "no_evidence_graph", DECLARED, SUPPORTED)
+#: Packet list -> does a claim in it still need inspection?
+BUCKETS = {"needs_inspection": True, "declared": False, "supported": False}
 #: Longest value quoted in a finding; a claim's graph can hold hundreds of files.
 QUOTE_LIMIT = 200
 
@@ -88,16 +102,22 @@ class BundleValidation:
         self.findings.append(Finding(code, message, path))
 
 
-def _load_json(result: BundleValidation, rel: str) -> Any:
+def _load_object(
+    result: BundleValidation, rel: str, schema_code: str
+) -> dict[str, Any] | None:
     path = result.bundle_dir / rel
     if not path.is_file():
         result.add("missing-file", f"required file {rel} is missing", rel)
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
         result.add("invalid-json", f"{rel} is not valid JSON: {e}", rel)
         return None
+    if not isinstance(document, dict):
+        result.add(schema_code, f"{rel} must be a JSON object", rel)
+        return None
+    return document
 
 
 def _check_files(result: BundleValidation, manifest: dict[str, Any]) -> None:
@@ -141,6 +161,14 @@ def _check_files(result: BundleValidation, manifest: dict[str, Any]) -> None:
 
 
 def _check_policies(result: BundleValidation, manifest: dict[str, Any]) -> None:
+    parent = manifest.get("supersedes")
+    if parent is not None and not is_submission_id(parent):
+        result.add(
+            "invalid-supersedes",
+            "supersedes must be the previous submission ID (aj- followed by 16 "
+            "lowercase hexadecimal digits). For a first submission, omit it or use null.",
+            MANIFEST,
+        )
     for i, dataset in enumerate(manifest.get("data", [])):
         if dataset.get("access") != "public":
             result.add(
@@ -175,9 +203,28 @@ def _check_report(result: BundleValidation, report: dict[str, Any]) -> None:
         )
 
 
+def _packet_place(claim: dict[str, Any]) -> tuple[str, str]:
+    """(state, list) a packet must give a claim of the evidence report."""
+    state = str(claim.get("state"))
+    if state != SUPPORTED:
+        return state, "needs_inspection"
+    if claim.get(DECLARED):
+        return DECLARED, "declared"
+    return state, "supported"
+
+
+def _packet_reason(claim: dict[str, Any]) -> Any:
+    """The reason a packet gives: for a step declared by hand, why it was declared."""
+    return (
+        claim[DECLARED]["reason"]
+        if _packet_place(claim)[0] == DECLARED
+        else claim["reason"]
+    )
+
+
 def _packet_entries(packet: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     out = []
-    for bucket in ("needs_inspection", "supported"):
+    for bucket in BUCKETS:
         for entry in packet.get(bucket) or []:
             if isinstance(entry, dict):
                 out.append((bucket, entry))
@@ -218,6 +265,15 @@ def _check_packet(result: BundleValidation, packet: dict[str, Any]) -> None:
             result.add("review-packet-schema", f"{key} must be a list", PACKET_JSON)
 
 
+def _packet_fields() -> set[str] | None:
+    """Fields the packet format has for one claim; ``None`` if it is not known."""
+    try:
+        schema = vendored_schema(LIVE_PAPER, PACKET_SCHEMA_FILE)
+        return set(schema["$defs"]["entry"]["properties"])
+    except (ContractError, KeyError):
+        return None
+
+
 def _contains(packet_value: Any, report_value: Any) -> bool:
     """True when the packet states everything the report states.
 
@@ -252,9 +308,12 @@ def _check_consistency(
 ) -> None:
     """The packet is what reviewers read: it must say what the report says.
 
-    Every field of a report claim must appear unchanged in its packet entry
-    (the packet may only add presentation fields such as ``label`` or
-    ``graph_url``).
+    Every field of a report claim that the packet format has must appear
+    unchanged in its packet entry (the packet may only add presentation fields
+    such as ``label`` or ``graph_url``). A claim that rests on a step declared by
+    hand has its own state in the packet, and gives the reason of the declaration.
+    A provider may write further fields into its report that the packet format
+    does not have; the packet may leave those out, but not change them.
     """
     claims = {
         str(c["claim_id"]): c
@@ -270,34 +329,53 @@ def _check_consistency(
             f"{sorted(claims)}",
             PACKET_JSON,
         )
+    states = [str(e.get("state")) for _, e in entries]
+    for state in STATES:
+        count = (packet.get("counts") or {}).get(state)
+        if count is not None and count != states.count(state):
+            result.add(
+                "packet-counts",
+                f"packet counts {count} claim(s) as {state!r} but lists {states.count(state)}",
+                PACKET_JSON,
+            )
+    packet_fields = _packet_fields()
     for bucket, entry in entries:
         cid = str(entry.get("claim_id"))
         claim = claims.get(cid)
         if claim is None:
             continue
-        for key, value in claim.items():
+        for key, value in {**claim, "reason": _packet_reason(claim)}.items():
             if key not in entry:
+                if packet_fields is not None and key not in packet_fields:
+                    continue
                 result.add(
                     "packet-report-field",
                     f"claim {cid}: packet entry lacks report field {key!r}",
                     PACKET_JSON,
                 )
+            elif key == "state":
+                continue  # compared below: the packet has a state of its own for a declared step
             elif not _contains(entry[key], value):
-                code = "packet-report-state" if key == "state" else "packet-report-field"
                 result.add(
-                    code,
+                    "packet-report-field",
                     f"claim {cid}: packet {key} {_quoted(entry[key])} != "
                     f"report {_quoted(value)}",
                     PACKET_JSON,
                 )
-        should_inspect = claim.get("state") != SUPPORTED
-        if bool(entry.get("needs_inspection")) != should_inspect or (
-            (bucket == "needs_inspection") != should_inspect
-        ):
+        state, place = _packet_place(claim)
+        if "state" in entry and entry["state"] != state:
+            result.add(
+                "packet-report-state",
+                f"claim {cid}: packet state {_quoted(entry['state'])} != "
+                f"{_quoted(state)}, which the report gives",
+                PACKET_JSON,
+            )
+        should_inspect = BUCKETS[place]
+        if bool(entry.get("needs_inspection")) != should_inspect or bucket != place:
             result.add(
                 "packet-inspection-flag",
-                f"claim {cid}: needs_inspection must be {should_inspect} for "
-                f"state {claim.get('state')!r}",
+                f"claim {cid}: must be listed under {place!r} with needs_inspection "
+                f"{should_inspect} for state {state!r}",
                 PACKET_JSON,
             )
     for cid in manifest.get("main_claims", []):
@@ -316,8 +394,8 @@ def validate_bundle(bundle_dir: Path | str) -> BundleValidation:
     if not root.is_dir():
         result.add("not-a-directory", f"bundle path is not a directory: {root}")
         return result
-    manifest = _load_json(result, MANIFEST)
-    if isinstance(manifest, dict):
+    manifest = _load_object(result, MANIFEST, "manifest-schema")
+    if manifest is not None:
         errors = validate(manifest, journal_schema("submission"))
         for err in errors:
             result.add("manifest-schema", err, MANIFEST)
@@ -325,11 +403,9 @@ def validate_bundle(bundle_dir: Path | str) -> BundleValidation:
             result.manifest = manifest
             _check_files(result, manifest)
             _check_policies(result, manifest)
-    elif manifest is not None:
-        result.add("manifest-schema", "submission.json must be a JSON object", MANIFEST)
-    report = _load_json(result, EVIDENCE_REPORT)
-    contract_ok = isinstance(report, dict)
-    if isinstance(report, dict):
+    report = _load_object(result, EVIDENCE_REPORT, "evidence-report-schema")
+    contract_ok = report is not None
+    if report is not None:
         result.evidence_report = report
         before = len(result.findings)
         _check_report(result, report)
@@ -341,8 +417,8 @@ def validate_bundle(bundle_dir: Path | str) -> BundleValidation:
             for err in errors:
                 result.add("evidence-report-graph", err, EVIDENCE_REPORT)
             contract_ok = not errors
-    packet = _load_json(result, PACKET_JSON)
-    if isinstance(packet, dict):
+    packet = _load_object(result, PACKET_JSON, "review-packet-schema")
+    if packet is not None:
         result.review_packet = packet
         before = len(result.findings)
         _check_packet(result, packet)
@@ -365,12 +441,21 @@ def seal_bundle(bundle_dir: Path | str) -> dict[str, str]:
     not make an otherwise invalid bundle valid.
     """
     root = Path(bundle_dir).expanduser().resolve()
+    with record_lock(root, directory_only=True):
+        return _seal_locked(root)
+
+
+def _seal_locked(root: Path) -> dict[str, str]:
     manifest_path = root / MANIFEST
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError(f"{manifest_path} must hold a JSON object")
     files: dict[str, str] = {}
+    scratch = root / ("journal-seal-" + sha256_hex(bytes(root)) + ".json")
+    partials = set(record_temporaries(scratch))
     for path in sorted(root.rglob("*")):
+        if path in partials:
+            continue
         rel = path.relative_to(root).as_posix()
         if path.is_symlink():
             raise ValueError(f"{rel} is a symlink; bundles must hold real files")
@@ -379,5 +464,7 @@ def seal_bundle(bundle_dir: Path | str) -> dict[str, str]:
         if path.is_file() and rel != MANIFEST:
             files[rel] = "sha256:" + file_sha256(path)
     manifest["files"] = files
-    manifest_path.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    write_text_atomic(
+        manifest_path, json.dumps(manifest, indent=1) + "\n", scratch=scratch
+    )
     return files

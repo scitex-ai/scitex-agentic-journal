@@ -10,9 +10,10 @@ Python and ``pdftotext``, because a closed reviewer has no packages at hand;
 from __future__ import annotations
 
 import re
-import shutil
 from importlib import resources
 from pathlib import Path
+
+from scitex_agentic_journal._records import export_tree, record_lock
 
 DEFAULT_CRITERIA = "default"
 DEFAULT_LANGUAGE = "en"
@@ -54,7 +55,9 @@ def export_reviewer(
     """
     out = Path(out)
     if out.exists() or out.is_symlink():
-        raise ReviewerError(f"{out} exists already")
+        raise ReviewerError(
+            f"{out} exists already. Inspect it or choose a new directory."
+        )
     if criteria not in list_criteria():
         raise ReviewerError(
             f"no criteria {criteria!r}; there are {', '.join(list_criteria())}"
@@ -69,12 +72,17 @@ def export_reviewer(
         )
         if dry_run:
             return files
-        shutil.copytree(source, out, ignore=shutil.ignore_patterns("__pycache__"))
-    settings = out / "settings.yaml"
-    text = _set(settings.read_text(encoding="utf-8"), "REVIEW_CRITERIA", criteria)
-    settings.write_text(_set(text, "REVIEW_LANGUAGE", language), encoding="utf-8")
-    for name in ("inputs", "outputs"):
-        (out / name).mkdir()
+        with record_lock(out.parent, directory_only=True):
+            if out.exists() or out.is_symlink():
+                raise ReviewerError(f"{out} exists already. Choose a new directory.")
+            sources = {name: source / name for name in files}
+            text = _set(
+                sources["settings.yaml"].read_text(encoding="utf-8"),
+                "REVIEW_CRITERIA",
+                criteria,
+            )
+            sources["settings.yaml"] = _set(text, "REVIEW_LANGUAGE", language).encode()
+            export_tree(out, sources, empty=("inputs", "outputs"), executable=True)
     return files
 
 

@@ -38,6 +38,7 @@ from scitex_agentic_journal._gate1._clew_dag import (
     _find_clew_project_dir,
     _parse_verification_payload,
     _resolve_clew_binary,
+    _run_clew_dag_verify,
 )
 
 
@@ -172,6 +173,38 @@ def test_resolve_clew_binary_returns_explicit_absolute_path_when_executable(
     assert Path(resolved).resolve() == shim.resolve()
 
 
+def test_resolve_clew_binary_relative_argument(tmp_path: Path) -> None:
+    # Arrange
+    shim = _write_clew_shim(tmp_path, stdout_payload="[]")
+    relative = os.path.relpath(shim)
+    # Act
+    resolved = Path(_resolve_clew_binary(relative))
+    # Assert
+    assert resolved.is_absolute() and resolved.samefile(shim)
+
+
+def test_resolve_clew_binary_relative_search_path(empty_path_env: Path) -> None:
+    # Arrange
+    shim = _write_clew_shim(empty_path_env, stdout_payload="[]")
+    os.environ["PATH"] = os.path.relpath(empty_path_env)
+    # Act
+    resolved = Path(_resolve_clew_binary(None))
+    # Assert
+    assert resolved.is_absolute() and resolved.samefile(shim)
+
+
+def test_resolve_clew_binary_rejects_non_executable_file(tmp_path: Path) -> None:
+    # Arrange
+    binary = tmp_path / "clew"
+    binary.write_text("ordinary text", encoding="utf-8")
+    binary.chmod(0o600)
+    # Act
+    failure = pytest.raises(GateFailure, match="not executable")
+    # Assert
+    with failure:
+        _resolve_clew_binary(str(binary))
+
+
 def test_resolve_clew_binary_raises_gate_failure_when_explicit_path_missing(
     tmp_path: Path,
 ) -> None:
@@ -211,7 +244,7 @@ def test_resolve_clew_binary_raises_gate_failure_when_no_clew_on_path(
     # Arrange
     _ = empty_path_env  # the yield-fixture has already shrunk PATH
     # Act
-    ctx = pytest.raises(GateFailure)
+    ctx = pytest.raises(GateFailure, match=r"add .* to PATH.*clew_bin=")
     # Assert
     with ctx:
         _resolve_clew_binary(None)
@@ -270,6 +303,39 @@ def test_parse_verification_payload_raises_gate_failure_on_non_json() -> None:
     # Assert
     with ctx:
         _parse_verification_payload(payload)
+
+
+def test_parse_verification_payload_reports_position_without_output() -> None:
+    # Arrange
+    payload = '{"title": "sample-title",\n  invalid}'
+    message = r"(?s)^(?!.*sample-title).*line 2, column 3.*stdout"
+    # Act
+    expected_error = pytest.raises(GateFailure, match=message)
+    # Assert
+    with expected_error:
+        _parse_verification_payload(payload)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"results": []}, r"runs.*claims.*bare list"),
+        ({"runs": {}}, r"runs field is not a list"),
+        ({"claims": {}}, r"claims field is not a list"),
+        ({"runs": [{}, "sample-title"]}, r"run entry.*index 1.*str"),
+        (["sample-title"], r"claim entry.*index 0.*str"),
+    ],
+)
+def test_parse_verification_payload_explains_format(
+    payload: dict | list, expected: str
+) -> None:
+    # Arrange
+    message = rf"(?s)^(?!.*sample-title).*clew dag --claims --json.*{expected}"
+    # Act
+    expected_error = pytest.raises(GateFailure, match=message)
+    # Assert
+    with expected_error:
+        _parse_verification_payload(json.dumps(payload))
 
 
 def test_parse_verification_payload_raises_gate_failure_on_unknown_top_level_shape() -> None:
@@ -340,6 +406,31 @@ def _dag_runs_payload(runs: list[dict]) -> str:
             "runs": runs,
         }
     )
+
+
+def test_clew_launch_permission_error(tmp_path: Path) -> None:
+    # Arrange
+    binary = tmp_path / "clew"
+    binary.write_text("unavailable", encoding="utf-8")
+    binary.chmod(0o600)
+    # Act
+    guidance = r"clew_dag.*cannot start `clew dag --claims --json`.*permissions"
+    # Assert
+    with pytest.raises(GateFailure, match=guidance):
+        _run_clew_dag_verify(str(binary), tmp_path, timeout_s=1)
+
+
+def test_verify_clew_dag_relative_binary_from_project_directory(tmp_path: Path) -> None:
+    # Arrange
+    bundle = _make_clew_project(tmp_path / "bundle")
+    shim = _write_clew_shim(
+        tmp_path,
+        stdout_payload=_dag_runs_payload([{"session_id": "s1", "is_verified": True}]),
+    )
+    # Act
+    result = verify_clew_dag(bundle, clew_bin=os.path.relpath(shim))
+    # Assert
+    assert result.green_claims == ("s1",)
 
 
 def test_verify_clew_dag_passes_on_dag_shape_with_verified_run(
@@ -600,14 +691,16 @@ def test_verify_clew_dag_ignores_clew_nonzero_exit_when_one_claim_green(
     assert result.green_claims == ("c1",)
 
 
+@pytest.mark.parametrize("payload", [{"runs": []}, {"claims": []}, []])
 def test_verify_clew_dag_raises_gate_failure_when_clew_emits_zero_claims(
-    tmp_path: Path,
+    tmp_path: Path, payload: dict | list
 ) -> None:
     # Arrange
     bundle = _make_clew_project(tmp_path / "bundle")
-    shim = _write_clew_shim(tmp_path, stdout_payload=json.dumps([]))
+    shim = _write_clew_shim(tmp_path, stdout_payload=json.dumps(payload))
     # Act
-    ctx = pytest.raises(GateFailure)
+    guidance = r"zero claims.*clew dag --claims --json.*at least one verified run"
+    ctx = pytest.raises(GateFailure, match=guidance)
     # Assert
     with ctx:
         verify_clew_dag(bundle, clew_bin=str(shim))
@@ -628,6 +721,26 @@ def test_verify_clew_dag_raises_gate_failure_when_every_claim_is_red(
     ctx = pytest.raises(GateFailure)
     # Assert
     with ctx:
+        verify_clew_dag(bundle, clew_bin=str(shim))
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"runs": [{"session_id": "a1", "is_verified": False}, {"session_id": "b2"}]},
+        [{"id": "a1", "status": "red"}, {"id": "b2", "status": "unknown"}],
+    ],
+)
+def test_clew_unverified_results_show_ids_and_next_step(
+    tmp_path: Path, payload: dict | list
+) -> None:
+    # Arrange
+    bundle = _make_clew_project(tmp_path / "bundle")
+    shim = _write_clew_shim(tmp_path, stdout_payload=json.dumps(payload))
+    # Act
+    guidance = r"0 of 2 results as verified.*a1, b2.*clew dag --claims --json"
+    # Assert
+    with pytest.raises(GateFailure, match=guidance):
         verify_clew_dag(bundle, clew_bin=str(shim))
 
 
@@ -665,10 +778,40 @@ def test_verify_clew_dag_raises_gate_failure_when_subprocess_times_out(
         sleep_s=1.0,
     )
     # Act
-    ctx = pytest.raises(GateFailure)
+    guidance = r"`clew dag --claims --json` exceeded 0\.1s"
+    ctx = pytest.raises(GateFailure, match=guidance)
     # Assert
     with ctx:
         verify_clew_dag(bundle, clew_bin=str(shim), timeout_s=0.1)
+
+
+@pytest.mark.parametrize("fd", [1, 2], ids=["stdout", "stderr"])
+def test_verify_clew_dag_non_utf8_output(tmp_path: Path, fd: int) -> None:
+    # Arrange
+    bundle = _make_clew_project(tmp_path / "bundle")
+    binary = tmp_path / "clew"
+    binary.write_text(
+        f"#!/usr/bin/env python3\nimport os\nos.write({fd}, bytes([255]))\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    # Act
+    expected_error = pytest.raises(GateFailure, match=r"clew_dag.*UTF-8")
+    # Assert
+    with expected_error:
+        verify_clew_dag(bundle, clew_bin=str(binary))
+
+
+@pytest.mark.parametrize(("output", "code"), [("", 2), (" \n", 0)])
+def test_verify_clew_dag_blank_output(tmp_path: Path, output: str, code: int) -> None:
+    # Arrange
+    bundle = _make_clew_project(tmp_path / "bundle")
+    shim = _write_clew_shim(tmp_path, stdout_payload=output, exit_code=code)
+    # Act
+    expected_error = pytest.raises(GateFailure, match=rf"no output.*returncode={code}.*stderr")
+    # Assert
+    with expected_error:
+        verify_clew_dag(bundle, clew_bin=str(shim))
 
 
 def test_verify_clew_dag_raises_gate_failure_when_clew_emits_invalid_json(
@@ -719,11 +862,8 @@ def test_verify_clew_dag_raises_gate_failure_when_no_clew_project_in_bundle(
 def real_clew_project(tmp_path: Path) -> Path:
     """Register a real Clew project via the actual 0.21.0 CLI.
 
-    ``clew register-source`` writes the current ``.scitex/clew/``
-    state dir without needing the PostgreSQL store, so the marker
-    half works everywhere ``clew`` is installed. Anything that
-    verifies (``dag`` / ``claim``) still needs a provisioned store —
-    see ``SCITEX_RUN_CLEW_STORE_TESTS`` below.
+    The marker can be created without a PostgreSQL store. An empty
+    graph may also be available locally, depending on the CLI version.
 
     Skips the dependent test when `clew` is not on PATH OR when the
     opt-in env var ``SCITEX_RUN_CLEW_TESTS=1`` is not set. Mirrors the
@@ -759,38 +899,37 @@ def test_real_clew_project_marker_is_discoverable(
     assert found == bundle
 
 
-@pytest.fixture
-def unprovisioned_clew_project(real_clew_project: Path) -> Path:
-    """``real_clew_project``, but only where the store is NOT provisioned.
+def _expected_empty_project_reason(bundle: Path) -> str:
+    """Ask the installed CLI directly, independently of the journal parser."""
+    import subprocess
 
-    Lead decision (a): where ``SCITEX_RUN_CLEW_STORE_TESTS=1`` the
-    store is provisioned, so the unprovisioned premise cannot occur —
-    accepting either reason there would weaken the assertion. The
-    skip lives here (not in the test body) per STX-TQ007.
-    """
-    if os.environ.get("SCITEX_RUN_CLEW_STORE_TESTS") == "1":
-        pytest.skip("provisioned store: unprovisioned premise cannot occur")
-    return real_clew_project
-
-
-def test_real_clew_binary_store_failure_names_provisioning(
-    unprovisioned_clew_project: Path,
-) -> None:
-    """Unprovisioned-only: the gate names the store, not the JSON.
-
-    A freshly registered project has no provisioned store, so the
-    real ``clew dag`` dies with ``StoreProvisionError`` instead of
-    JSON. The gate must surface that cause actionably rather than
-    reporting unparseable output.
-    """
-    # Arrange
-    bundle = unprovisioned_clew_project
-    # Act
-    captured = _run_gate1_dag_check(bundle, shutil.which("clew") or "clew")
-    # Assert
-    assert captured is not None and (
-        captured.reason == "clew store not provisioned for this project"
+    result = subprocess.run(
+        ["clew", "dag", "--claims", "--json"],
+        cwd=bundle,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
+    if "StoreProvisionError" in result.stderr or "provision_store_acl" in result.stderr:
+        return "clew store not provisioned for this project"
+    payload = json.loads(result.stdout)
+    if (
+        result.returncode in (0, 20)
+        and payload.get("runs") == []
+        and payload.get("is_verified") is False
+    ):
+        return "Clew DAG present but verifies zero claims"
+    raise ValueError("Expected a provisioning error or an empty, unverified DAG")
+
+
+def test_real_clew_binary_explains_missing_evidence(real_clew_project: Path) -> None:
+    """Some versions can return an empty DAG without a provisioned store."""
+    # Arrange
+    expected = _expected_empty_project_reason(real_clew_project)
+    # Act
+    captured = _run_gate1_dag_check(real_clew_project, shutil.which("clew") or "clew")
+    # Assert
+    assert captured is not None and captured.reason == expected
 
 
 @pytest.fixture

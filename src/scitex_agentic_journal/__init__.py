@@ -1,11 +1,9 @@
-"""SciTeX Agentic Journal — ARA-native AI-reviewed open publishing on top of Clew.
+"""Check submission evidence and file existing review reports.
 
-Pipeline: submit -> ORCID+code+DAG gate -> AI review (Spartan Qwen) -> internal
-persistent ID -> Live Paper.
-
-Status: pre-alpha scaffold. M1 (submission gate) implementation pending.
-
-See README.md for the dependency graph and roadmap.
+Use get_submission to look up a local submission. In the CLI,
+``admission evaluate`` checks a submitted bundle and ``reviews ingest``
+files an existing report for a saved preprint. Neither command runs
+an AI reviewer or makes an editorial decision.
 """
 
 from __future__ import annotations

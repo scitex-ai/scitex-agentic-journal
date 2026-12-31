@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68", "setuptools-scm>=8"]
+# SPDX license expressions and project.license-files need PEP 639 support.
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "scitex-agentic-journal"
-version = "0.7.0"
-description = "ARA-native AI-reviewed open publishing on top of Clew. Part of SciTeX."
+version = "0.8.0"
+description = "Check submission evidence and file existing review reports."
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "docs/NOTICE"]
 requires-python = ">=3.10"
 authors = [
     { name = "Yusuke Watanabe", email = "noreply@scitex.ai" },
@@ -50,6 +51,7 @@ dependencies = [
     # Floor tracks the supervision line (figrecipe >=0.60.1); we run
     # 0.62.4.
     "scitex-dev>=0.62.4",
+    "scitex-logging>=0.2.4",
     # Request-local user scope keeps this personal archive independent of
     # the host's remembered project, without writing a global preference.
     "scitex-sdk>=0.3.17",
@@ -112,10 +114,10 @@ scitex-agentic-journal = "scitex_agentic_journal"
 scitex-agentic-journal = "scitex_agentic_journal._cli:main"
 
 [project.urls]
-Homepage = "https://github.com/ywatanabe1989/scitex-agentic-journal"
-Repository = "https://github.com/ywatanabe1989/scitex-agentic-journal"
-Issues = "https://github.com/ywatanabe1989/scitex-agentic-journal/issues"
-Changelog = "https://github.com/ywatanabe1989/scitex-agentic-journal/blob/develop/CHANGELOG.md"
+Homepage = "https://github.com/scitex-ai/scitex-agentic-journal"
+Repository = "https://github.com/scitex-ai/scitex-agentic-journal"
+Issues = "https://github.com/scitex-ai/scitex-agentic-journal/issues"
+Changelog = "https://github.com/scitex-ai/scitex-agentic-journal/blob/develop/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

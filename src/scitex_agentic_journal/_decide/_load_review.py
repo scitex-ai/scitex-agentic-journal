@@ -12,11 +12,17 @@ the consumer module, not the producer.
 
 from __future__ import annotations
 
-import json
-import os
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+from scitex_agentic_journal._records import (
+    RecordError,
+    RecordNotFoundError,
+    file_sha256,
+    journal_home,
+    read_submission_record,
+)
 from scitex_agentic_journal._review._rubric import (
     ARA_RUBRIC_VERSION,
     Severity,
@@ -36,13 +42,6 @@ REVIEW_RECORD_FILENAME = "review.json"
 
 class DecisionLoadError(Exception):
     """Persisted review record is missing, unparseable, or shape-broken."""
-
-
-def _submission_home() -> Path:
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
 
 
 def load_review_record(
@@ -66,45 +65,83 @@ def load_review_record(
         - ``review.json`` is missing.
         - JSON is malformed or lacks the expected ``record`` block.
     """
-    root = home if home is not None else _submission_home()
+    root = journal_home(home)
     submission_dir = root / "submissions" / submission_id
-    if not submission_dir.is_dir():
-        raise DecisionLoadError(
-            f"no persisted submission at {submission_dir} — run "
-            "`scitex-agentic-journal submit` and `review` first."
-        )
-    review_path = submission_dir / REVIEW_RECORD_FILENAME
-    if not review_path.is_file():
-        raise DecisionLoadError(
-            f"submission {submission_id} is missing its review.json "
-            f"({review_path}) — re-run `scitex-agentic-journal review`."
-        )
+    # Capture the revision before reading the review, not when saving the result.
+    # A concurrent change anywhere in between makes this snapshot stale.
     try:
-        payload = json.loads(review_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
+        path = submission_dir / "decision.json"
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise DecisionLoadError(
+                "Check the decision.json path and write access before retrying."
+            )
+        prior = file_sha256(path)
+    except FileNotFoundError:
+        prior = None
+    except OSError as exc:
         raise DecisionLoadError(
-            f"review.json at {review_path} is not valid JSON: {e}"
+            f"Cannot read decision.json. Check read and write access before retrying. {exc}"
+        ) from exc
+    review_path = submission_dir / REVIEW_RECORD_FILENAME
+    try:
+        payload = read_submission_record(review_path, submission_id)
+    except RecordNotFoundError as e:
+        if not submission_dir.is_dir():
+            raise DecisionLoadError(
+                f"no persisted submission at {submission_dir}. "
+                "Check the submission ID and SCITEX_AGENTIC_JOURNAL_HOME."
+            ) from e
+        raise DecisionLoadError(
+            f"submission {submission_id} is missing its review.json. "
+            "A live review is required. The default review command only "
+            "creates a placeholder."
         ) from e
-    if not isinstance(payload, dict):
-        raise DecisionLoadError(
-            f"review.json at {review_path} root is not a JSON object."
-        )
+    except RecordError as e:
+        raise DecisionLoadError(str(e)) from e
     record_block = payload.get("record")
     if not isinstance(record_block, dict):
-        raise DecisionLoadError(
-            f"review.json at {review_path} is missing the 'record' block — "
-            "it was not produced by the M2 review persister."
-        )
+        raise DecisionLoadError(f"{review_path} needs a record object.")
+    if record_block.get("submission_id") != submission_id:
+        raise DecisionLoadError(f"{review_path} has a different record.submission_id.")
     try:
-        return _record_from_jsonable(record_block)
-    except (KeyError, TypeError, ValueError) as e:
-        raise DecisionLoadError(
-            f"review.json at {review_path} has unexpected shape: {e}"
-        ) from e
+        return replace(
+            _record_from_jsonable(record_block), previous_decision_sha256=prior
+        )
+    except (KeyError, TypeError, ValueError, OverflowError) as e:
+        raise DecisionLoadError(f"Invalid review.json at {review_path}: {e}") from e
+
+
+def _validate_rule_inputs(block: dict) -> None:
+    """Check the values used to decide before any type conversion."""
+    for key in ("reproducibility", "claim_verify", "novelty", "methodology"):
+        if not isinstance(block.get(key), dict):
+            raise ValueError(f"{key} must be an object")
+    if not isinstance(block["reproducibility"].get("passed"), bool):
+        raise ValueError("reproducibility.passed must be true or false")
+    for key in ("green_claim_ids", "yellow_claim_ids", "red_claim_ids"):
+        default = [] if key == "yellow_claim_ids" else None
+        ids = block["claim_verify"].get(key, default)
+        if not isinstance(ids, list) or not all(
+            isinstance(item, str) and item.strip() for item in ids
+        ):
+            raise ValueError(f"claim_verify.{key} must be a list of nonempty IDs")
+    score = block["novelty"].get("overlap_score")
+    if (
+        isinstance(score, bool)
+        or not isinstance(score, (int, float))
+        or not 0 <= score <= 1
+    ):
+        raise ValueError("novelty.overlap_score must be a number between 0 and 1")
+    criticisms = block["methodology"].get("criticisms")
+    if not isinstance(criticisms, list) or not all(
+        isinstance(item, dict) for item in criticisms
+    ):
+        raise ValueError("methodology.criticisms must be a list of objects")
 
 
 def _record_from_jsonable(block: dict) -> ReviewRecord:
     """Rebuild a typed :class:`ReviewRecord` from its JSON form."""
+    _validate_rule_inputs(block)
     reproducibility_block = block["reproducibility"]
     claim_verify_block = block["claim_verify"]
     novelty_block = block["novelty"]
@@ -119,15 +156,13 @@ def _record_from_jsonable(block: dict) -> ReviewRecord:
         prompts_version=str(block["prompts_version"]),
         rubric_version=str(block.get("rubric_version", ARA_RUBRIC_VERSION)),
         reproducibility=ReproducibilityReport(
-            passed=bool(reproducibility_block["passed"]),
+            passed=reproducibility_block["passed"],
             sandbox_image=str(reproducibility_block["sandbox_image"]),
             notes=str(reproducibility_block.get("notes", "")),
         ),
         claim_verify=ClaimVerifyReport(
             green_claim_ids=tuple(claim_verify_block.get("green_claim_ids", ())),
-            yellow_claim_ids=tuple(
-                claim_verify_block.get("yellow_claim_ids", ())
-            ),
+            yellow_claim_ids=tuple(claim_verify_block.get("yellow_claim_ids", ())),
             red_claim_ids=tuple(claim_verify_block.get("red_claim_ids", ())),
         ),
         novelty=NoveltyReport(

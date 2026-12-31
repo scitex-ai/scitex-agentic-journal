@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,6 +33,15 @@ from scitex_agentic_journal._decide._load_review import (
     load_review_record,
 )
 from scitex_agentic_journal._decide._types import DecisionRecord
+from scitex_agentic_journal._records import (
+    RecordError,
+    RecordNotFoundError,
+    journal_home,
+    read_submission_record,
+    record_lock,
+    tidy_record,
+    write_text_atomic,
+)
 
 DECISION_RECORD_FILENAME = "decision.json"
 """On-disk filename for the persisted decision record."""
@@ -57,14 +65,6 @@ class PersistedDecision:
     submission_id: str
     record_path: Path
     content_hash: str
-
-
-def _submission_home() -> Path:
-    """Mirror `_review._persist._submission_home`."""
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
 
 
 def _record_to_jsonable(record: DecisionRecord) -> dict:
@@ -128,37 +128,56 @@ def persist_decision(
         are not those that were submitted, or the review on disk is not the
         one the decision was made on. Nothing is written then.
     """
-    root = home if home is not None else _submission_home()
+    root = journal_home(home).absolute()
     submission_dir = root / "submissions" / record.submission_id
     record_path = submission_dir / DECISION_RECORD_FILENAME
 
-    # Hashes first, then the review they cover: a review replaced in between
-    # leaves a decision that ``publish`` refuses, never one that it accepts.
-    try:
-        bound = made_on(submission_dir)
-        check_submitted(submission_dir, bound)
-    except BindingError as e:
-        raise DecisionLoadError(f"no decision on {record.submission_id}: {e}") from e
-    review = load_review_record(record.submission_id, home=root)
-    if _review_content_hash(review) != record.review_content_hash:
-        raise DecisionLoadError(
-            f"no decision on {record.submission_id}: the review changed while it "
-            f"was being decided; run `scitex-agentic-journal decide "
-            f"{record.submission_id}` again."
-        )
-    block = {**_record_to_jsonable(record), "made_on": bound}
-    content_hash = decision_content_hash(block)
-    written_at = (now or datetime.now(timezone.utc)).isoformat()
+    with record_lock(submission_dir):
+        try:
+            bound = made_on(submission_dir)
+            check_submitted(submission_dir, bound)
+        except BindingError as e:
+            raise DecisionLoadError(
+                f"no decision on {record.submission_id}: {e}"
+            ) from e
+        review = load_review_record(record.submission_id, home=root)
+        if _review_content_hash(review) != record.review_content_hash:
+            raise DecisionLoadError(
+                f"no decision on {record.submission_id}: the review changed while it "
+                f"was being decided; run `scitex-agentic-journal decide "
+                f"{record.submission_id}` again."
+            )
+        block = {**_record_to_jsonable(record), "made_on": bound}
+        content_hash = decision_content_hash(block)
+        if review.previous_decision_sha256 != record.previous_decision_sha256:
+            # A retry after publication may see its own result. Never rewrite it.
+            try:
+                saved = read_submission_record(record_path, record.submission_id)
+            except RecordNotFoundError:
+                saved = {}
+            except RecordError as exc:
+                raise DecisionLoadError(str(exc)) from exc
+            if (
+                saved.get("record") == block
+                and saved.get("content_hash") == content_hash
+            ):
+                tidy_record(record_path)
+                return PersistedDecision(
+                    record.submission_id, record_path, content_hash
+                )
+            raise DecisionLoadError(
+                f"The decision changed for {record.submission_id}. "
+                "Reload the review and decide again."
+            )
+        written_at = (now or datetime.now(timezone.utc)).isoformat()
 
-    payload = {
-        "submission_id": record.submission_id,
-        "content_hash": content_hash,
-        "written_at_utc": written_at,
-        "record": block,
-    }
-    record_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
-    )
+        payload = {
+            "submission_id": record.submission_id,
+            "content_hash": content_hash,
+            "written_at_utc": written_at,
+            "record": block,
+        }
+        write_text_atomic(record_path, json.dumps(payload, indent=2, sort_keys=True))
     return PersistedDecision(
         submission_id=record.submission_id,
         record_path=record_path,

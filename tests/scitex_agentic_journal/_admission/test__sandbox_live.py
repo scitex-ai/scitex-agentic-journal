@@ -21,7 +21,6 @@ from scitex_agentic_journal._admission import (
     SandboxError,
 )
 from scitex_agentic_journal._admission._executor import EVIDENCE_BUNDLE
-from scitex_agentic_journal._admission._sandbox_proc import cgroup_delegation
 
 IMAGE = os.environ.get("SCITEX_AGENTIC_JOURNAL_SANDBOX_IMAGE", "")
 pytestmark = pytest.mark.skipif(
@@ -280,9 +279,14 @@ FORK = (
 )
 
 
-@pytest.mark.skipif(
-    not cgroup_delegation()[0], reason="cgroup limits are not enforced on this host"
-)
+@pytest.fixture
+def delegated_cgroups(cgroup_status):
+    enforced, reason = cgroup_status
+    if not enforced:
+        pytest.skip(reason)
+
+
+@pytest.mark.usefixtures("delegated_cgroups")
 def test_pids_limit_bites_where_cgroups_are_delegated(tmp_path):
     # Arrange
     limited = ApptainerSandbox(

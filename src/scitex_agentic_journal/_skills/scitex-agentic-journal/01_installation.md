@@ -9,46 +9,44 @@ tags: [scitex-agentic-journal-installation]
 
 ## Basic install
 
-```bash
-pip install scitex-agentic-journal
-```
-
-Installs the CLI (`scitex-agentic-journal`) and the public Python
-surface under `scitex_agentic_journal`. Network and filesystem
-dependencies (`requests`, `pyyaml`, `click`, `django>=4.2`) are
-pulled transitively — no manual chase.
-
-## Recommended (faster) install via `uv`
+This source tree declares `requires-python = ">=3.10"`. Use Python 3.10
+or newer in the environment where you want to run the journal.
 
 ```bash
-uv pip install scitex-agentic-journal[all]
+python -m pip install scitex-agentic-journal
 ```
 
-`uv`'s Rust resolver typically settles the SciTeX dep set in
-1–3 min where vanilla `pip` can take 30+ min on the full extras.
-The plain `pip install` still works and is what CI exercises.
+This installs the `scitex-agentic-journal` command and the
+`scitex_agentic_journal` Python package. If you use `uv` and want all
+optional dependencies, run the following command in your active environment.
+
+```bash
+uv pip install 'scitex-agentic-journal[all]'
+```
 
 ## Optional extras
 
+Choose one extra. Quote the brackets so the shell passes them to pip.
+
 ```bash
-pip install 'scitex-agentic-journal[mcp]'   # + fastmcp for the MCP server
-pip install 'scitex-agentic-journal[dev]'   # + pytest, pytest-cov, fastmcp
-pip install 'scitex-agentic-journal[all]'   # everything above
+python -m pip install 'scitex-agentic-journal[mcp]'   # + fastmcp for the MCP server
+python -m pip install 'scitex-agentic-journal[dev]'   # + pytest, pytest-cov, fastmcp
+python -m pip install 'scitex-agentic-journal[all]'   # everything above
 ```
 
 | Extra   | Provides                                            |
 |---------|-----------------------------------------------------|
-| `mcp`   | `fastmcp>=2.0` — MCP server entry point (post-MVP)  |
+| `mcp`   | `fastmcp>=2.14.0` for the read-only local tool `aj_get_submission` |
 | `dev`   | `pytest`, `pytest-cov`, `pytest-django`, `fastmcp`  |
 | `all`   | `dev` + `mcp` (alias used by ecosystem CI template) |
 
 ## From source (contributors)
 
 ```bash
-git clone https://github.com/ywatanabe1989/scitex-agentic-journal.git
+git clone https://github.com/scitex-ai/scitex-agentic-journal.git
 cd scitex-agentic-journal
-pip install -e .[dev]
-pytest tests/
+python -m pip install -e '.[dev]'
+python -m pytest tests/
 ```
 
 ## Smoke verify
@@ -58,14 +56,13 @@ scitex-agentic-journal --version
 scitex-agentic-journal --help
 ```
 
-The `--version` output prints the installed version; the `--help`
-output names the four pipeline subcommands (`submit`, `review`,
-`decide`, `publish`) plus the `skills` sub-group introduced for
-SciTeX-fleet audit compliance.
+Check the installed version and look for `bundle`, `admission`,
+`preprint` and `reviews` in the help. For a new submission, follow
+[Contract submission](17_contract-submission.md).
 
 ## Configuration
 
-Optional environment variables (also documented in `.env.example`):
+See [Environment variables](20_env-vars.md) for more settings.
 
 | Variable | Purpose |
 |---|---|

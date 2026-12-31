@@ -34,6 +34,8 @@ import webbrowser
 
 import click
 
+from ._contract import _JsonCommand
+
 PACKAGE = "scitex-agentic-journal"
 DEFAULT_PORT = 8050
 DEFAULT_HOST = "127.0.0.1"
@@ -43,15 +45,11 @@ def _embed():
     """Return ``scitex_sdk.app.embed``, or exit with an actionable message."""
     try:
         from scitex_sdk.app import embed
-    except ImportError:
-        click.secho(
-            "scitex-sdk is not installed — the GUI lifecycle "
-            "(serve/status/stop) is delegated to it. Install it with: "
-            "pip install 'scitex-sdk>=0.3.9'",
-            fg="red",
-            err=True,
-        )
-        sys.exit(1)
+    except ImportError as exc:
+        raise click.ClickException(
+            "Could not load the GUI from scitex-sdk. Check the installation "
+            "with pip check or install 'scitex-sdk>=0.3.17'."
+        ) from exc
     return embed
 
 
@@ -242,7 +240,7 @@ def gui_serve(port: int, host: str, force: bool) -> None:
     )
 
 
-@gui.command(name="status")
+@gui.command(name="status", cls=_JsonCommand)
 @click.option(
     "--json",
     "as_json",
@@ -326,4 +324,4 @@ def register_gui_command(main_group: click.Group) -> None:
     main_group.add_command(gui)
 
 
-__all__ = ["PACKAGE", "DEFAULT_PORT", "DEFAULT_HOST", "gui", "register_gui_command"]
+__all__ = ["DEFAULT_HOST", "DEFAULT_PORT", "PACKAGE", "gui", "register_gui_command"]

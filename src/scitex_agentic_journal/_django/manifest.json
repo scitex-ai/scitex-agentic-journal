@@ -8,7 +8,7 @@
   "license": "AGPL-3.0",
   "scope": "user",
   "description": "Author guidance, structural intake and per-user journal records built on Clew.",
-  "homepage": "https://github.com/ywatanabe1989/scitex-agentic-journal",
+  "homepage": "https://github.com/scitex-ai/scitex-agentic-journal",
   "dependencies": {
     "python": [],
     "system": [],
