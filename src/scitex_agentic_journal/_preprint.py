@@ -22,9 +22,11 @@ from scitex_agentic_journal._publish._internal import InternalIdMinter
 from scitex_agentic_journal._publish._types import MintInput
 from scitex_agentic_journal._records import (
     RecordError,
+    RecordNotFoundError,
     canonical_json,
     file_sha256,
-    read_record,
+    read_submission_record,
+    record_lock,
     sha256_hex,
     submission_dir,
     utcnow_iso,
@@ -63,18 +65,12 @@ def create_preprint(
     record_dir = submission_dir(submission_id, home)
     path = record_dir / PREPRINT_RECORD
     if path.exists():
-        existing = read_record(path)
-        if existing.get("preprint_version") != version:
-            raise PreprintRefusedError(
-                f"{submission_id} is already preprint {existing.get('preprint_version')}; "
-                "a new version is a new submission linked by 'supersedes'"
-            )
-        return existing
+        return _saved_version(submission_id, version, home)
 
     intake = load_intake(submission_id, home=home)
     try:
         admission = load_admission(submission_id, home=home)
-    except RecordError as e:
+    except RecordNotFoundError as e:
         raise PreprintRefusedError(
             f"{submission_id} has no admission record; run admission first"
         ) from e
@@ -139,10 +135,66 @@ def create_preprint(
         },
         "created_at": utcnow_iso(created),
     }
-    if not dry_run:
-        write_record(path, payload)
+    if dry_run:
+        return payload
+    return _save_preprint(payload, home=home)
+
+
+def _save_preprint(payload: dict[str, Any], *, home: Path | None) -> dict[str, Any]:
+    """Recheck both records under the same lock used by admission writers."""
+    submission_id = payload["submission_id"]
+    record_dir = submission_dir(submission_id, home)
+    path = record_dir / PREPRINT_RECORD
+    with record_lock(record_dir):
+        if path.exists():
+            return _saved_version(submission_id, payload["preprint_version"], home)
+        # Admission takes these locks in reverse order, so never wait for work.
+        with record_lock(
+            record_dir / "work",
+            busy_message=(
+                f"Admission is running for {submission_id}. "
+                "Check its result and preview again before saving."
+            ),
+        ):
+            admission = load_admission(submission_id, home=home)
+            digest = sha256_hex(canonical_json(admission))
+            if admission.get("admitted") is not True or (
+                digest != payload["hashes"]["admission_record_sha256"]
+            ):
+                raise PreprintRefusedError(
+                    f"{submission_id}: admission changed during preprint creation. "
+                    "Check the latest admission result and preview again."
+                )
+            intake = load_intake(submission_id, home=home)
+            current = validate_bundle(bundle_path(submission_id, home=home))
+            if (
+                not current.ok
+                or current.manifest_sha256 != intake.get("manifest_sha256")
+                or current.manifest_sha256 != payload["hashes"]["manifest_sha256"]
+            ):
+                raise PreprintRefusedError(
+                    "The bundle changed. Check the stored copy and preview again."
+                )
+            write_record(path, payload)
     return payload
 
 
+def _saved_version(
+    submission_id: str, version: str, home: Path | None
+) -> dict[str, Any]:
+    existing = load_preprint(submission_id, home=home)
+    if existing["preprint_version"] != version:
+        raise PreprintRefusedError(
+            f"{submission_id} is already preprint {existing['preprint_version']}; "
+            "a new version is a new submission linked by 'supersedes'"
+        )
+    return existing
+
+
 def load_preprint(submission_id: str, *, home: Path | None = None) -> dict[str, Any]:
-    return read_record(submission_dir(submission_id, home) / PREPRINT_RECORD)
+    path = submission_dir(submission_id, home) / PREPRINT_RECORD
+    record = read_submission_record(path, submission_id)
+    for key in ("preprint_version", "internal_id", "doi_status"):
+        if not isinstance(record.get(key), str) or not record[key].strip():
+            raise RecordError(f"invalid preprint record {path}: expected {key}")
+    return record

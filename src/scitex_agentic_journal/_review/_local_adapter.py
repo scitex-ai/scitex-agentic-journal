@@ -31,8 +31,6 @@ real model output:
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
 
 from scitex_agentic_journal._review._rubric import SubReportKind
 from scitex_agentic_journal._review._types import (
@@ -67,10 +65,9 @@ def _gate1_claim_triage(
     "I have no signal" fallback that keeps the adapter callable
     even when called outside the canonical submission home.
     """
-    home_env = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    home = Path(home_env).expanduser().resolve() if home_env else (
-        Path.home() / ".scitex" / "agentic-journal"
-    )
+    from scitex_agentic_journal._records import journal_home
+
+    home = journal_home()
     gate1_path = home / "submissions" / submission_id / "gate1.json"
     try:
         payload = json.loads(gate1_path.read_text(encoding="utf-8"))

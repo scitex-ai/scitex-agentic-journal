@@ -7,9 +7,13 @@ local HTTP server from the Gate-1 fixture records.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from scitex_agentic_journal._admission import load_admission, run_admission
+from scitex_agentic_journal._admission._run import _save_admission
 from scitex_agentic_journal._bundle import submit_bundle
+from scitex_agentic_journal._records import RecordError, read_record
 
 from tests.scitex_agentic_journal._contract_helpers import (
     OrcidServer,
@@ -82,6 +86,72 @@ def test_reproduction_is_not_run_without_an_isolated_executor(admitted):
     check = _check(record, "reproduction")
     # Assert
     assert check["status"] == "not-run"
+
+
+def test_same_start_time_preserves_each_admission_record(tmp_path):
+    # Arrange
+    folder = tmp_path / "submissions" / "aj-0123456789abcdef"
+    base = {
+        "submission_id": folder.name,
+        "started_at": "2026-01-01T00:00:00+00:00",
+    }
+    history = folder / "admission"
+    first = history / "2026-01-01T000000Z0000.json"
+    # Act
+    saved = [
+        _save_admission(folder, {**base, "admitted": outcome})
+        for outcome in (True, False, True)
+    ]
+    # Assert
+    assert (
+        read_record(first) == saved[0]
+        and read_record(history / "2026-01-01T000000Z0000-2.json") == saved[1]
+        and read_record(history / "2026-01-01T000000Z0000-3.json") == saved[2]
+        and read_record(folder / "admission.json") == saved[2]
+    )
+
+
+@pytest.fixture
+def interrupted_admission(tmp_path):
+    folder = tmp_path / "submissions" / "aj-0123456789abcdef"
+    base = {
+        "submission_id": folder.name,
+        "started_at": "2026-01-01T00:00:00+00:00",
+    }
+    previous = _save_admission(folder, {**base, "admitted": True})
+    # Only the latest result's temporary file is blocked, not the dated copy.
+    blocked = folder / f".admission.json.tmp-{os.getpid()}"
+    blocked.mkdir()
+    with pytest.raises(RecordError) as error:
+        _save_admission(folder, {**base, "admitted": False})
+    return folder, previous, str(error.value)
+
+
+def test_partial_save_names_the_retained_admission(interrupted_admission):
+    # Arrange
+    folder, previous, message = interrupted_admission
+    history = folder / "admission" / "2026-01-01T000000Z0000-2.json"
+    # Act
+    retained = read_record(history)
+    latest = read_record(folder / "admission.json")
+    # Assert
+    assert (
+        str(history) in message
+        and "admission.json was not updated" in message
+        and "Do not use an earlier result" in message
+        and retained["admitted"] is False
+        and latest == previous
+    )
+
+
+def test_partial_save_blocks_the_previous_pass(interrupted_admission, tmp_path):
+    # Arrange
+    folder, _, _ = interrupted_admission
+    # Act
+    expected_error = pytest.raises(RecordError, match="conflicts with")
+    # Assert
+    with expected_error:
+        load_admission(folder.name, home=tmp_path)
 
 
 def test_admission_record_is_persisted(admitted):

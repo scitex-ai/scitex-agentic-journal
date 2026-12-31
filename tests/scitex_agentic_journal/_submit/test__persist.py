@@ -62,6 +62,58 @@ def _make_verdict(bundle_dir: Path) -> Gate1Verdict:
     )
 
 
+def test_literal_journal_folder_keeps_review_inputs(tmp_path: Path, process):
+    # Arrange
+    from scitex_agentic_journal._review._local_adapter import _gate1_claim_triage
+
+    process.chdir(tmp_path)
+    process.environ["HOME"] = str(tmp_path / "user")
+    process.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = "./~/journal"
+    verdict = _make_verdict(tmp_path / "bundle")
+    expected = Path.cwd() / "~" / "journal" / "submissions"
+    # Act
+    saved = persist_verdict(verdict, now=_FIXED_TIME)
+    triage = _gate1_claim_triage(saved.submission_id)
+    # Assert
+    assert saved.record_dir.parent == expected and triage == (("claim-A",), ())
+
+
+def test_submit_relative_home_returns_absolute_receipt(tmp_path: Path, process):
+    # Arrange
+    process.chdir(tmp_path)
+    verdict = _make_verdict(tmp_path / "bundle")
+    # Act
+    saved = persist_verdict(verdict, home=Path("home"), now=_FIXED_TIME)
+    process.chdir(tmp_path / "home")
+    # Assert
+    assert (
+        saved.record_dir == saved.record_path.parent
+        and saved.record_path.is_absolute()
+        and saved.record_path.is_file()
+    )
+
+
+def test_persist_verdict_relative_folders_survive_directory_change(
+    tmp_path: Path, process
+) -> None:
+    # Arrange
+    process.chdir(tmp_path)
+    verdict = _make_verdict(Path("bundle"))
+    paper = Path.cwd() / "bundle" / "paper.tex"
+    paper.write_text("Example paper.", encoding="utf-8")
+    # Act
+    saved = persist_verdict(verdict, home=tmp_path / "home", now=_FIXED_TIME)
+    process.chdir(saved.record_dir)
+    record = json.loads(saved.record_path.read_text(encoding="utf-8"))
+    folders = (
+        record["submission"]["bundle_dir"],
+        record["submission"]["clew_project_dir"],
+        record["clew_verification"]["project_dir"],
+    )
+    # Assert
+    assert all((Path(folder) / "paper.tex").absolute() == paper for folder in folders)
+
+
 def test_persist_verdict_returns_persisted_submission_instance(tmp_path: Path) -> None:
     # Arrange
     verdict = _make_verdict(tmp_path / "bundle")

@@ -6,6 +6,7 @@ import json
 
 import pytest
 from scitex_agentic_journal._bundle import seal_bundle, validate_bundle
+from scitex_agentic_journal._contracts import journal_schema, validate
 
 from tests.scitex_agentic_journal._contract_helpers import (
     REFERENCE_BUNDLE,
@@ -74,6 +75,43 @@ def test_submission_id_is_derived_from_the_manifest_hash():
     sid = result.submission_id
     # Assert
     assert sid == f"aj-{result.manifest_sha256[:16]}"
+
+
+@pytest.mark.parametrize(
+    "parent", ["", "v1.0.0", "aj-0123456789ABCDEF", "aj-0123456789abcdef\n"]
+)
+def test_invalid_supersedes_names_the_manifest_field(bundle, parent):
+    # Arrange
+    manifest = read_manifest(bundle)
+    manifest["supersedes"] = parent
+    write_manifest(bundle, manifest)
+    original = (bundle / "submission.json").read_bytes()
+    # Act
+    schema_errors = validate(manifest, journal_schema("submission"))
+    result = validate_bundle(bundle)
+    # Assert
+    assert (
+        not schema_errors
+        and any(
+            f.code == "invalid-supersedes" and "aj-" in f.message
+            for f in result.findings
+        )
+        and (bundle / "submission.json").read_bytes() == original
+    )
+
+
+@pytest.mark.parametrize(
+    "fields", [{}, {"supersedes": None}, {"supersedes": "aj-0123456789abcdef"}]
+)
+def test_supersedes_is_optional_and_needs_no_local_parent(bundle, fields):
+    # Arrange
+    manifest = read_manifest(bundle)
+    manifest.pop("supersedes", None)
+    write_manifest(bundle, {**manifest, **fields})
+    # Act
+    result = validate_bundle(bundle)
+    # Assert
+    assert result.ok, result.findings
 
 
 def test_unlisted_file_is_refused(bundle):

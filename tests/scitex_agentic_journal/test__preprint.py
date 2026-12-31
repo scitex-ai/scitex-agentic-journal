@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from threading import Barrier
+
 import pytest
+
 from scitex_agentic_journal._admission import run_admission
 from scitex_agentic_journal._bundle import submit_bundle
 from scitex_agentic_journal._preprint import (
     PreprintRefusedError,
+    _save_preprint,
     create_preprint,
     load_preprint,
 )
-from scitex_agentic_journal._records import RecordError
+from scitex_agentic_journal._records import RecordError, write_record
 from tests.scitex_agentic_journal._contract_helpers import (
+    REFERENCE_BUNDLE,
     OrcidServer,
     copy_reference_bundle,
     make_research_repo,
@@ -34,6 +41,83 @@ def _submitted(tmp_path, *, research=True):
 def preprint(tmp_path_factory):
     sid, home = _submitted(tmp_path_factory.mktemp("preprint"))
     return create_preprint(sid, "v1.1.0", home=home), sid, home
+
+
+@pytest.mark.parametrize("second_version", ["v1.0.0", "v2.0.0"])
+def test_concurrent_preprint_saves_keep_one_record(tmp_path, second_version):
+    # Arrange
+    receipt = submit_bundle(REFERENCE_BUNDLE, home=tmp_path)
+    sid = receipt.submission_id
+    write_record(
+        receipt.record_dir / "admission.json", {"submission_id": sid, "admitted": True}
+    )
+    start = Barrier(2, timeout=5)
+
+    def save(day, version):
+        now = datetime(2026, 1, day, tzinfo=timezone.utc)
+        start.wait()
+        try:
+            return create_preprint(sid, version, home=tmp_path, now=now)
+        except PreprintRefusedError as exc:
+            if "already preprint" not in str(exc):
+                raise
+            return None
+
+    # Act
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(save, 1, "v1.0.0")
+        second = pool.submit(save, 2, second_version)
+        results = [first.result(), second.result()]
+    # Assert
+    saved = load_preprint(sid, home=tmp_path)
+    expected = [
+        saved if version == saved["preprint_version"] else None
+        for version in ("v1.0.0", second_version)
+    ]
+    assert saved in results and results == expected
+
+
+@pytest.mark.parametrize("admitted", [False, True])
+def test_preprint_save_rechecks_changed_admission(tmp_path, admitted):
+    # Arrange
+    receipt = submit_bundle(REFERENCE_BUNDLE, home=tmp_path)
+    sid = receipt.submission_id
+    path = receipt.record_dir / "admission.json"
+    first = {"submission_id": sid, "admitted": True, "checks": []}
+    write_record(path, first)
+    prepared = create_preprint(sid, "v1.0.0", home=tmp_path, dry_run=True)
+    # Act
+    write_record(path, {**first, "admitted": admitted, "executor": "none"})
+    reason = ""
+    try:
+        _save_preprint(prepared, home=tmp_path)
+    except PreprintRefusedError as exc:
+        reason = str(exc)
+    # Assert
+    assert (
+        "admission changed" in reason
+        and not (receipt.record_dir / "preprint.json").exists()
+    )
+
+
+def test_preprint_survives_process_death(tmp_path, interrupt_save):
+    # Arrange
+    receipt = submit_bundle(REFERENCE_BUNDLE, home=tmp_path)
+    sid = receipt.submission_id
+    folder = receipt.record_dir
+    write_record(folder / "admission.json", {"submission_id": sid, "admitted": True})
+
+    def save():
+        return create_preprint(sid, "v1.0.0", home=tmp_path)
+
+    interrupt_save(folder / "preprint.json", save)
+    # Act
+    result = save()
+    # Assert
+    assert (
+        result == load_preprint(sid, home=tmp_path)
+        and not list(folder.glob(".preprint.json.tmp-*"))
+    )
 
 
 def test_preprint_gets_an_internal_id(preprint):
