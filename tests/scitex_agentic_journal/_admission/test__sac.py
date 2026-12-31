@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 
 from scitex_agentic_journal._admission import (
     PACKAGE_INDEX_EGRESS,
+    ApptainerSandbox,
     ClewRerunExecutor,
     ResourceLimits,
     SacSandbox,
@@ -26,14 +28,26 @@ LIVE = pytest.mark.skipif(
 
 
 def test_missing_runtime_is_refused_before_author_code_can_run(tmp_path):
-    # Arrange: this file is never executed; runtime validation must fail first.
+    # Arrange
+    class PreparedImage(ApptainerSandbox):
+        def __init__(self, image):
+            self.image = image
+
+    class LocalSac(SacSandbox, PreparedImage):
+        """SacSandbox.__init__ delegates image setup to PreparedImage via super()."""
+
     image = tmp_path / "image.sif"
     image.touch()
+    expected = (
+        "SAC is unavailable; install scitex-agent-container>=0.42.0 and pass --sac-bin"
+    )
     # Act
-    call = lambda: SacSandbox(image, sac_bin=tmp_path / "missing-sac")
+    def create_sandbox():
+        return LocalSac(image, sac_bin=tmp_path / "missing-sac")
+
     # Assert
-    with pytest.raises(SandboxError):
-        call()
+    with pytest.raises(SandboxError, match=rf"\A{re.escape(expected)}\Z"):
+        create_sandbox()
 
 
 @pytest.fixture
