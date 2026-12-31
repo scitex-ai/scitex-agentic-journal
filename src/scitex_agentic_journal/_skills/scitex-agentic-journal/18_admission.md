@@ -44,9 +44,15 @@ older history files in place. Do not guess a missing time or time zone.
 | `clew-reverify` | no | `not-run`: Clew state lives in the authors' host store, not in the snapshot |
 | `executability`, `reproduction` | no | `not-run` unless an isolated executor is configured; author code never runs on the host |
 
-The portable contracts are vendored byte-for-byte from Clew `v0.36.0`, with
-source commit and SHA-256 pins in `VENDORED.json`: evidence-bundle `1.0.0` /
-`1.1.0` and rerun-report `1.0.0` to `1.3.0`. Unknown extension keys survive validation.
+The journal includes unchanged schemas from two Clew releases.
+
+| Clew release | evidence-bundle | rerun-report |
+| --- | --- | --- |
+| `v0.36.0` | `1.0.0` | `1.0.0`, `1.1.0` |
+| `v0.70.0` | `1.1.0` | `1.2.0`, `1.3.0` |
+
+`VENDORED.json` records the source commit and SHA-256 for each schema.
+Unknown extension keys survive validation.
 Malformed paths/hashes and ambiguous repeated run/claim IDs are refused.
 No Clew import or host-store access is needed to validate these formats.
 

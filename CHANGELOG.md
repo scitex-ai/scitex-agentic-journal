@@ -4,8 +4,20 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
+### Added
+
+- Choose or paste `bundle.yaml` and select multiple text files in the browser.
+  The form names oversized files and flags possible ORCID and repository URL
+  mistakes before submission.
+- The quick start shows how to validate the sample without submitting it,
+  find a receipt after submission and check the saved copy.
+
 ### Changed
 
+- Command errors with `--json` include a reason and an exit code for scripts.
+  Run `scitex-agentic-journal submit --help` for an example.
 - Bundle validation now checks the format of `supersedes` when reading new
   and archived bundles. An empty string or version label triggers
   `invalid-supersedes`. Use the previous submission ID for a revision.
@@ -14,6 +26,11 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ### Fixed
 
+- If copying files or saving a receipt stops midway, resubmit the same files.
+  The journal checks the saved copy and completes the submission without
+  creating a duplicate. Retrying an interrupted review restores missing comments.
+- A decision based on an outdated review or decision can no longer overwrite
+  newer work. Admission checks started in the same second keep separate records.
 - `bundle validate` refused every submission made with a current Live Paper or Clew. The journal
   now knows evidence report 1.7.0 and review packet 1.6.0, and no longer asks the packet for
   report fields that the packet format does not have.

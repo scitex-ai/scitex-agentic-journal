@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scitex-agentic-journal"
-version = "0.7.0"
+version = "0.8.0"
 description = "Check submission evidence and file existing review reports."
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "docs/NOTICE"]
 requires-python = ">=3.10"
 authors = [
     { name = "Yusuke Watanabe", email = "noreply@scitex.ai" },
@@ -114,10 +114,10 @@ scitex-agentic-journal = "scitex_agentic_journal"
 scitex-agentic-journal = "scitex_agentic_journal._cli:main"
 
 [project.urls]
-Homepage = "https://github.com/ywatanabe1989/scitex-agentic-journal"
-Repository = "https://github.com/ywatanabe1989/scitex-agentic-journal"
-Issues = "https://github.com/ywatanabe1989/scitex-agentic-journal/issues"
-Changelog = "https://github.com/ywatanabe1989/scitex-agentic-journal/blob/develop/CHANGELOG.md"
+Homepage = "https://github.com/scitex-ai/scitex-agentic-journal"
+Repository = "https://github.com/scitex-ai/scitex-agentic-journal"
+Issues = "https://github.com/scitex-ai/scitex-agentic-journal/issues"
+Changelog = "https://github.com/scitex-ai/scitex-agentic-journal/blob/develop/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
