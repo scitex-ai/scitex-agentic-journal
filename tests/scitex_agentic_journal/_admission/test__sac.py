@@ -25,8 +25,9 @@ LIVE = pytest.mark.skipif(
 )
 
 
+@pytest.mark.usefixtures("cgroup_status")
 def test_missing_runtime_is_refused_before_author_code_can_run(tmp_path):
-    # Arrange: this file is never executed; runtime validation must fail first.
+    # Arrange
     image = tmp_path / "image.sif"
     image.touch()
     # Act
