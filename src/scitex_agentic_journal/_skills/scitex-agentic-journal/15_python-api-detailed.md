@@ -1,16 +1,20 @@
 ---
 description: |
   [TOPIC] Python API — extended walk-through
-  [DETAILS] Submit, review, decide and publish from Python, beyond 03_python-api.md.
+  [DETAILS] Submit a legacy test folder and see why a placeholder cannot support a decision.
 tags: [scitex-agentic-journal-python-api-detailed]
 ---
 
 # Python API, step by step
 
-Walk one submission through the pipeline from Python. Most users need only the
-CLI ([04_cli-reference.md](04_cli-reference.md)). The API is alpha.
+These examples use internal modules for the legacy `bundle.yaml` workflow.
+For a read-only lookup, see [the public Python API](03_python-api.md).
 
-## Submit
+## Submit a test folder
+
+Prepare [a test folder](11_submission-bundle.md) first. This step contacts
+the ORCID service and the code repository, checks the Clew project and
+saves a local submission record on success.
 
 ```python
 from scitex_agentic_journal._submit import load_submission, persist_verdict, run_gate1
@@ -22,37 +26,28 @@ submission_id = persist_verdict(verdict).submission_id
 
 Single checks: [12_gate1-checks.md](12_gate1-checks.md).
 
-## Review
+## Try a placeholder review without saving it
+
+Continue in the same Python session with the saved `submission_id`.
+The local adapter runs no AI model. The following example keeps the
+placeholder in memory and leaves any existing `review.json` untouched.
 
 ```python
+from scitex_agentic_journal._decide import DecisionEngine, NoRealReviewError
 from scitex_agentic_journal._review import (
-    ReviewRunner, load_submission_inputs, persist_review, select_adapter,
+    ReviewRunner, load_submission_inputs, select_adapter,
 )
 
-runner = ReviewRunner(select_adapter("local"), prompts_version="v1")
-record = runner.run(load_submission_inputs(submission_id))   # placeholder, not a real review
-persist_review(record)
-print(record.claim_verify.green_count, record.novelty.overlap_score)
+record = ReviewRunner(select_adapter("local")).run(load_submission_inputs(submission_id))
+try:
+    DecisionEngine().decide(record)
+except NoRealReviewError:
+    print("Test placeholder only. A decision requires a real review.")
 ```
 
-## Decide
-
-```python
-from scitex_agentic_journal._decide import (
-    DecisionEngine, load_review_record, persist_decision,
-)
-
-decision = DecisionEngine().decide(load_review_record(submission_id))
-persist_decision(decision)
-print(decision.verdict, decision.rules_version)
-```
-
-`decide` raises `NoRealReviewError` for the record of the `local` adapter
-([13_review-and-decision.md](13_review-and-decision.md)).
-
-## Publish
-
-See [14_publish-handoff.md](14_publish-handoff.md).
+The refusal is expected. No decision is saved. The legacy rules require
+a review from a live adapter. A human editor makes the final editorial
+decision. See [review and decision](13_review-and-decision.md).
 
 ## ORCID client
 

@@ -21,22 +21,20 @@ def register_decide_command(main_group: click.Group) -> None:
     @main_group.command(name="decide")
     @click.argument("submission_id")
     def decide(submission_id: str) -> None:
-        """Apply the editorial decision engine to a review record.
+        """Apply the editorial rules to a legacy submission.
 
-        Loads ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/review.json``
-        (written by M2 / ``review``), runs the bundled rule set
-        (versioned YAML — see ``_decide/rules/v1.yaml``), and writes
-        ``decision.json`` next to the review record. On success prints
-        ``DECISION submission_id=... verdict=... rules_version=...
-        content_hash=...`` so a downstream caller can pin the exact
-        decision by hash.
+        This command requires a live review in review.json. It rejects
+        the default review placeholder and does not read reports filed
+        by reviews ingest. On success it writes decision.json next to
+        the review record and prints the verdict and content hash.
 
-        The decision names, by hash, the submission files, the review and
-        the gate record it was made on. Minting an id and ``publish`` refuse
-        when one of them has changed since; run this command again then.
+        The verdict records the result of the rules. It does not record
+        human approval. If the save is unconfirmed, check free space and
+        write access. Compare written_at_utc in decision.json with the
+        time of this attempt before retrying. An older decision may remain.
 
-        On load / engine errors raises a single-line ``click.ClickException``
-        (no traceback) — mirrors the ``review`` and ``submit`` shape.
+        Minting an ID and publishing require the files, review and Gate-1
+        record to match the decision. Submit changed files as a new submission.
 
         Example:
 
@@ -69,6 +67,12 @@ def register_decide_command(main_group: click.Group) -> None:
             persisted = persist_decision(decision)
         except DecisionLoadError as e:
             raise click.ClickException(str(e)) from e
+        except OSError as e:
+            raise click.ClickException(
+                f"Could not confirm saving decision.json ({e.strerror or e}). "
+                "Check free space, write access and the saved decision "
+                "before retrying."
+            ) from e
         click.echo(
             f"DECISION submission_id={persisted.submission_id} "
             f"verdict={decision.verdict} "

@@ -113,14 +113,27 @@ def arrange(row, home):
         folder = home / "installed"
 
         def install():
-            main.main(
-                ["skills", "install", "--dest", str(folder)], standalone_mode=False
-            )
+            try:
+                main.main(
+                    ["skills", "install", "--dest", str(folder)], standalone_mode=False
+                )
+            except ClickException as exc:
+                # The CLI wraps the stale writer's refusal. Other failures must surface.
+                if exc.exit_code == 1 and isinstance(exc.__cause__, RecordError):
+                    raise exc.__cause__
+                raise
 
         def installed():
             return {p.name: p.read_bytes() for p in folder.iterdir()}
 
-        return install, install, installed
+        def install_newer():
+            install()
+            source = _skills_bundle_files()
+            expected = {name: (source / name).read_bytes() for name in _skills_bundle_leaves()}
+            if installed() != expected:
+                raise AssertionError("The winning install must contain every complete guide")
+
+        return install, install_newer, installed
     if row in ("inputs-task", "task"):
         paper = home / "source.pdf"
         paper.write_bytes(b"%PDF-1.4 example")

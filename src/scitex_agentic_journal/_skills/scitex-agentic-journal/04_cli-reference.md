@@ -7,9 +7,7 @@ tags: [scitex-agentic-journal-cli-reference]
 
 # CLI Reference
 
-Authoritative list of commands shipped by the `scitex-agentic-journal`
-entry point declared in `[project.scripts]`. Run `--help-recursive`
-to print the full subcommand tree in one call.
+Run `scitex-agentic-journal --help-recursive` for every command.
 
 ## Global
 
@@ -17,54 +15,64 @@ to print the full subcommand tree in one call.
 scitex-agentic-journal --version          # vX.Y.Z token (PS-203)
 scitex-agentic-journal --help             # top-level help epilog
 scitex-agentic-journal --help-recursive   # every subcommand's help
-scitex-agentic-journal --json <subcmd>    # machine-readable output
+scitex-agentic-journal --json             # inspect the command tree
+scitex-agentic-journal --json skills list # list bundled skills as JSON
 ```
+
+For JSON results, check the command's own `--help` for `--json`.
+For example, `skills list --json` and `--json skills list` return the
+same object. The older top-level `submit` command produces text.
+
+In a script, run `scitex-agentic-journal --json` without a command.
+Follow `subcommands` to the command you want and look for `--json` in
+the `opts` of its `params` entries.
 
 Settings are environment variables: [20_env-vars.md](20_env-vars.md).
 
-## Pipeline subcommands
+## Submission and review
+
+For new submissions use [the bundle workflow](17_contract-submission.md).
+Use `reviews ingest` to file an existing report against a saved preprint.
+
+### Legacy test submission
+
+Use a test folder with [bundle.yaml](11_submission-bundle.md). The first
+command runs Gate-1 checks. Replace `SUBMISSION_ID` with its `sub_` ID.
 
 ```bash
-scitex-agentic-journal submit  ./paper/        # Gate-1 checks; prints the submission id
-scitex-agentic-journal review  SUBMISSION_ID   # write a review record
-scitex-agentic-journal decide  SUBMISSION_ID   # apply the editorial rules
-scitex-agentic-journal publish SUBMISSION_ID --dry-run   # or --yes
+scitex-agentic-journal submit ./paper/
 ```
 
-`review` has only a placeholder adapter, and `decide` refuses its records:
-[13_review-and-decision.md](13_review-and-decision.md). New submissions should
-use `bundle`, `admission`, `preprint` and `reviews`:
-[17_contract-submission.md](17_contract-submission.md).
-
-## `tickets` group: a reviewer and the authors discuss a paper
-
-The reviewer may be sealed (no network): it reads and writes files, and these
-commands carry them to the Hub's review tickets and back.
+Only run the next command on a test submission. The default adapter
+writes a placeholder and never replaces an existing `review.json`. No model
+runs. The test ends here because `decide` rejects this record.
 
 ```bash
-scitex-agentic-journal tickets export-reviewer paper-reviewer --criteria default --language en --yes
-scitex-agentic-journal tickets prepare-inputs inputs paper.pdf --supplement supplement.pdf --task-file task.md
-scitex-agentic-journal tickets validate-report report.json paper.pdf supplement.pdf
-scitex-agentic-journal tickets validate-verdicts verdicts.json answers.json previous-review.json paper.pdf
-C="--hub https://hub.example --project owner/paper"
-scitex-agentic-journal tickets open-findings report.json   $C --key-file reviewer.key --dry-run
-scitex-agentic-journal tickets post-answers  answers.json  $C --key-file author.key --yes
-scitex-agentic-journal tickets post-verdicts verdicts.json $C --key-file reviewer.key --yes
-scitex-agentic-journal tickets prepare-round report.json verdicts.json previous-review.json
-scitex-agentic-journal tickets export        tickets.json  $C --key-file reviewer.key
+scitex-agentic-journal review SUBMISSION_ID
 ```
 
-- Formats: `paper-review/0.2`, `paper-review-answers/0.1`, `paper-review-verdicts/0.1`.
-- `export-reviewer` writes the reviewer agent as plain files: role (`AGENTS.md`), criteria (`default`, `nature`), procedure and checks. Start it with an agent runner that closes the network.
-- `prepare-inputs` writes the folder a closed reviewer reads, for example with `sac sandbox exec-agent --input`. It refuses answers about another version of the paper and answers that leave a finding out.
-- `prepare-inputs --project REPO` adds the last commit of the authors' repository. It refuses if gitleaks finds something that looks like a secret; settings, ignore files and comments inside the project do not count. `--accept-finding path:rule:line` lets one pass after a person has looked at it. Needs `gitleaks`.
-- The two `validate-` commands need no Hub. They check the form, the paper's SHA-256 and that every quote is in the PDFs (needs `pdftotext`); exit 1 lists what is wrong. They do not say whether a finding is right.
-- Each key needs the scopes `hub:reviews:write`, `hub:review-replies:write` and `hub:users:read`.
-- Only the account that opened a ticket can post a verdict on it. `resolved` and `withdrawn` close it.
-- After two rounds without agreement the ticket says "Needs a person" and stays open.
-- A fatal or major finding that the authors refused to act on also stays open for a person, even if the reviewer accepts the reason: that judgement can differ from run to run. The same holds for every new finding (`N…`) that a correction caused, whatever its severity.
-- Posting the same file again adds nothing.
-- When the Hub answers 429 (too many requests), a command waits as long as the Hub asks and tries again, up to four times. If the Hub asks for more than 2 minutes, the command stops and says when to try again; then run it again.
+### Legacy records with a live review
+
+The following command requires a live `review.json` for a legacy
+submission. The bundled adapters cannot produce one. Reports filed by
+`reviews ingest` are stored separately. See [review and decision
+requirements](13_review-and-decision.md).
+
+```bash
+scitex-agentic-journal decide SUBMISSION_ID
+```
+
+For an accepted submission with a saved persistent ID and matching
+records, preview the [local handoff](14_publish-handoff.md).
+
+```bash
+scitex-agentic-journal publish SUBMISSION_ID --dry-run
+```
+
+Keep `--dry-run` for a preview. Otherwise the default port writes or
+replaces `bundle.json` without prompting, even if you omit `--yes`.
+
+[Review tickets](05_tickets.md) — Prepare files offline and preview Hub changes.
 
 ## `skills` group (§1a)
 
@@ -74,55 +82,117 @@ scitex-agentic-journal skills list --json             # JSON envelope
 scitex-agentic-journal skills get SKILL               # print SKILL.md
 scitex-agentic-journal skills get 01_installation     # print one leaf
 scitex-agentic-journal skills get 12_gate1-checks --json
-scitex-agentic-journal skills install                 # copy bundle to ~/.claude/skills/scitex-agentic-journal/
-scitex-agentic-journal skills install --dest /path    # custom destination
-scitex-agentic-journal skills install --dry-run       # preview
-scitex-agentic-journal skills install --force         # overwrite non-empty dest
+scitex-agentic-journal skills install --dry-run       # preview the default destination
+scitex-agentic-journal skills install                 # copy the bundle
 ```
 
-`skills install` honours `$SCITEX_AGENTIC_JOURNAL_SKILLS_DEST` if
-set. The bundle is resolved via `importlib.resources` so works
-identically from a checkout (`pip install -e .`) and from a wheel.
-
-## `mcp` group
+The default is `~/.claude/skills/scitex-agentic-journal/`. Set
+`SCITEX_AGENTIC_JOURNAL_SKILLS_DEST` to change it. For a local copy,
+`--dest` overrides both settings and puts `SKILL.md` directly in the
+directory you name.
 
 ```bash
-scitex-agentic-journal mcp list-tools            # the tools that are served
-scitex-agentic-journal mcp list-tools --json
+scitex-agentic-journal skills install --dest ./journal-skills --dry-run
+scitex-agentic-journal skills install --dest ./journal-skills
 ```
 
-The list needs the `[mcp]` extra and holds `aj_get_submission`, which reads one
-submission of the local archive. Planned tools are not listed. There is no MCP
-launch CLI.
-See [31_mcp-and-agents.md](31_mcp-and-agents.md).
-
-## Python API discovery
+To update a non-empty directory, preview the files first. Use `--force`
+or `--yes` only if you want to replace matching files. Other files stay
+in place.
 
 ```bash
-scitex-agentic-journal list-python-apis    # enumerates the public Python API
+scitex-agentic-journal skills install --dest ./journal-skills --force
 ```
+
+[MCP and Python API discovery](06_discovery.md) — List tools, schemas and Python entry points.
 
 ## Shell completion
 
+Choose your shell. The first two examples preview the installation path.
+The third prints the completion script. None writes a file.
+
 ```bash
 scitex-agentic-journal install-shell-completion --shell bash --dry-run
-scitex-agentic-journal install-shell-completion --shell zsh --yes
+scitex-agentic-journal install-shell-completion --shell zsh --dry-run
 scitex-agentic-journal print-shell-completion --shell fish
 ```
 
-These wire through `scitex_dev._cli._completion.attach_shell_completion`
-when `scitex-dev` is importable; otherwise they degrade to stubs
-that keep the command surface present so agents introspecting the
-CLI don't see commands disappear.
+To install, remove `--dry-run` from the command for your shell. The
+installer can write the completion file without prompting. If the
+completion helper cannot load, both commands remain visible in help
+but fail with exit code 1. Check that `scitex-dev` is installed and
+importable in the same Python environment as the journal.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0  | Success (or Gate-1 PASS) |
-| 1  | Gate failure — see stderr for the structured `GateFailure` reason + detail |
-| 2  | Click usage error (unknown flag, bad arg) |
+| 0 | The command succeeded. |
+| 1 | A check failed or the command could not complete. |
+| 2 | The command line was invalid, for example a required argument was missing. |
 
-See [11_submission-bundle.md](11_submission-bundle.md) for the
-input shape, and [12_gate1-checks.md](12_gate1-checks.md) for the
-per-check error vocabulary.
+Check the process exit code before choosing which JSON fields to read.
+Omitting `BUNDLE_DIR` from any of the three commands below gives exit
+code 2. For example, `bundle validate --json` prints `error` and
+`exit_code` on standard output (stdout). Without `--json`, the usage
+message goes to standard error (stderr).
+
+If you supply a path that does not exist, the commands differ.
+
+| Command | Exit code | What happened |
+|---|---|---|
+| `bundle seal` | 2 | The command needs an existing directory to update its manifest. |
+| `bundle validate` | 1 | Validation reports `not-a-directory` in `findings` with `ok: false`. |
+| `bundle submit` | 1 | Validation stopped the submission before a record was created. |
+
+Check the path relative to your current working directory. Point the
+command at the folder containing `submission.json`. If you supplied the
+path to the manifest itself, use its parent directory instead.
+
+If the directory exists but validation reports `missing-file` with
+`path` set to `submission.json`, look for the manifest directly inside
+the selected directory. For example, if it is at `./draft/submission.json`,
+run `bundle validate ./draft --json` from the parent directory.
+If you have no manifest yet, follow the [bundle guide](17_contract-submission.md)
+to create one. `bundle seal` updates an existing manifest.
+
+For commands that support `--json`, keep stdout and stderr separate so
+diagnostic text cannot corrupt the JSON you parse.
+
+| Command | What to inspect |
+|---|---|
+| `bundle validate` | Exit 1: read `findings` and correct the bundle. Exit 2: read `error` and correct the command. Both return `ok: false`. |
+| `admission evaluate` | If `admitted` is false, read `blocking` and the reasons in `checks`. |
+| `admission show` or `preprint show` | If a record is missing, read `error` and `exit_code`. Check the submission ID and whether the step ran. |
+
+When a required check fails, `admission evaluate` exits with code 1
+and returns the admission report. In that report, `admitted` is `false`.
+Reading the same report with `admission show` exits with code 0 because
+the lookup succeeded. In a script, proceed to preprint creation only
+when the lookup succeeds and the JSON field `admitted` is `true`.
+
+The two examples below only read local files. Replace the example ID
+with your own. Running `admission evaluate` requires network access.
+
+```bash
+scitex-agentic-journal bundle validate ./submission --json
+scitex-agentic-journal admission show aj-0123456789abcdef --json
+```
+
+For a failed `bundle submit`, run `bundle validate` on the same folder
+to inspect the input. A valid folder can still fail to submit if a
+stored record is inconsistent. Read the error before retrying.
+If the error names a missing `intake.json`, keep the saved files intact.
+Ask the journal administrator to recover the original receipt and verify
+the saved copy before retrying. Validating the input alone cannot restore
+the receipt.
+
+Without `--json`, validation findings appear on stdout and missing
+record errors go to standard error (stderr). A missing skill follows
+the same error convention. With `skills get NAME --json`, look for
+`ok: false`, `error` and `exit_code` on stdout. The legacy `submit`
+command reports Gate-1 failures on stderr.
+
+For `bundle` commands, see [submission.json](17_contract-submission.md).
+For legacy `submit`, see [bundle.yaml](11_submission-bundle.md) and
+[Gate-1 checks](12_gate1-checks.md).

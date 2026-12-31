@@ -21,8 +21,8 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import click
 
@@ -33,6 +33,8 @@ from scitex_agentic_journal._records import (
     tidy_record,
     write_text_atomic,
 )
+
+from ._contract import _JsonCommand
 
 _OWN_PACKAGE = "scitex_agentic_journal"
 _BUNDLE_RELATIVE = ("_skills", "scitex-agentic-journal")
@@ -69,14 +71,49 @@ def _skills_bundle_leaves() -> list[str]:
     )
 
 
+def _expand_destination(value: str, source: str) -> str:
+    """Expand a leading tilde before path normalization removes a literal ./."""
+    if not value.startswith("~"):
+        return value
+    try:
+        return str(Path(value).expanduser())
+    except RuntimeError as exc:
+        raise click.BadParameter(
+            "Cannot find the home directory. Use an absolute path.", param_hint=source
+        ) from exc
+
+
+class _InstallDirectory(click.Path):
+    """Check the original argument before Click resolves it."""
+
+    def convert(self, value, param, ctx):
+        if value == "":
+            self.fail("Path is empty. Specify a directory or omit --dest.", param, ctx)
+        return super().convert(_expand_destination(value, "--dest"), param, ctx)
+
+
 def _resolve_install_destination(explicit: str | None) -> Path:
     """Pick the install destination per the (explicit → env → default) chain."""
+    setting = "SCITEX_AGENTIC_JOURNAL_SKILLS_DEST"
     if explicit is not None:
-        return Path(explicit)
-    env_dest = os.environ.get("SCITEX_AGENTIC_JOURNAL_SKILLS_DEST")
-    if env_dest:
-        return Path(env_dest).expanduser().resolve()
-    return Path.home() / ".claude" / "skills" / "scitex-agentic-journal"
+        destination = Path(explicit)
+        source = "--dest"
+    elif env_dest := os.environ.get(setting):
+        destination = Path(_expand_destination(env_dest, setting)).resolve()
+        source = setting
+    else:
+        destination = Path.home() / ".claude" / "skills" / "scitex-agentic-journal"
+        source = "default destination"
+
+    # A missing directory is fine if its nearest existing ancestor is a directory.
+    for path in (destination, *destination.parents):
+        if path.exists():
+            if not path.is_dir():
+                raise click.BadParameter(
+                    f"{path} is not a directory.", param_hint=source
+                )
+            break
+    return destination
 
 
 def _needs_confirmation(destination: Path, leaves: Iterable[str]) -> bool:
@@ -147,26 +184,34 @@ def register_skills_commands(main_group: click.Group) -> None:
 
         Example:
 
+        \b
           $ scitex-agentic-journal skills list
-          $ scitex-agentic-journal skills get 01_overview
-          $ scitex-agentic-journal skills install --dest ~/.claude/skills
+          $ scitex-agentic-journal skills get 10_overview
+          $ scitex-agentic-journal skills install
         """
-        if ctx.invoked_subcommand is None:
-            click.echo(ctx.get_help())
+        if ctx.invoked_subcommand is not None:
+            return
+        if ctx.find_root().params.get("as_json"):
+            from . import _emit_help_json
 
-    @skills.command("list")
+            _emit_help_json(ctx.command, ctx.info_name or "skills")
+            return
+        click.echo(ctx.get_help())
+
+    @skills.command("list", cls=_JsonCommand)
     @click.option(
         "--json",
-        "as_json_local",
+        "as_json",
         is_flag=True,
         default=False,
         help="Emit the leaf list as JSON.",
     )
-    def skills_list(as_json_local: bool) -> None:
+    def skills_list(as_json: bool) -> None:
         """List every ``.md`` leaf shipped under ``_skills/scitex-agentic-journal/``.
 
         Example:
 
+        \b
           $ scitex-agentic-journal skills list
           $ scitex-agentic-journal skills list --json
         """
@@ -179,7 +224,7 @@ def register_skills_commands(main_group: click.Group) -> None:
                 "checkout, or `pip install scitex-agentic-journal` from "
                 "a wheel."
             ) from exc
-        if as_json_local:
+        if as_json:
             click.echo(json.dumps({"skills": leaves}, indent=2))
             return
         if not leaves:
@@ -188,16 +233,16 @@ def register_skills_commands(main_group: click.Group) -> None:
         for leaf in leaves:
             click.echo(leaf)
 
-    @skills.command("get")
+    @skills.command("get", cls=_JsonCommand)
     @click.argument("name", required=True)
     @click.option(
         "--json",
-        "as_json_local",
+        "as_json",
         is_flag=True,
         default=False,
         help="Emit the skill content as a JSON envelope.",
     )
-    def skills_get(name: str, as_json_local: bool) -> None:
+    def skills_get(name: str, as_json: bool) -> None:
         """Print the content of one bundled skill leaf.
 
         NAME may be given with or without the ``.md`` suffix. Pass
@@ -207,9 +252,10 @@ def register_skills_commands(main_group: click.Group) -> None:
 
         Example:
 
+        \b
           $ scitex-agentic-journal skills get SKILL
-          $ scitex-agentic-journal skills get 01_overview
-          $ scitex-agentic-journal skills get 03_gate1-checks --json
+          $ scitex-agentic-journal skills get 10_overview
+          $ scitex-agentic-journal skills get 12_gate1-checks --json
         """
         leaf_name = name if name.endswith(".md") else f"{name}.md"
         try:
@@ -223,13 +269,13 @@ def register_skills_commands(main_group: click.Group) -> None:
             # typo without having to remember exact filenames.
             try:
                 leaves = _skills_bundle_leaves()
-            except Exception:
+            except (ModuleNotFoundError, OSError):
                 leaves = []
             hint = f" available: {', '.join(leaves)}" if leaves else ""
             raise click.ClickException(
                 f"skill {leaf_name!r} not found in the bundle.{hint}"
             ) from exc
-        if as_json_local:
+        if as_json:
             click.echo(
                 json.dumps(
                     {
@@ -243,14 +289,17 @@ def register_skills_commands(main_group: click.Group) -> None:
             return
         click.echo(content)
 
-    @skills.command("install")
+    @skills.command("install", cls=_JsonCommand)
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Report destination and files as JSON."
+    )
     @click.option(
         "--dest",
         "dest",
-        type=click.Path(file_okay=False, dir_okay=True, resolve_path=True),
+        type=_InstallDirectory(file_okay=False, dir_okay=True, resolve_path=True),
         default=None,
         help=(
-            "Directory to copy the bundle into. Defaults to "
+            "Directory that receives SKILL.md directly. Defaults to "
             "`$SCITEX_AGENTIC_JOURNAL_SKILLS_DEST` if set, else "
             "`~/.claude/skills/scitex-agentic-journal/`."
         ),
@@ -259,7 +308,7 @@ def register_skills_commands(main_group: click.Group) -> None:
         "--force",
         is_flag=True,
         default=False,
-        help="Overwrite the destination if it already exists.",
+        help="Allow copying into a non-empty directory. Only matching files are overwritten.",
     )
     @click.option(
         "--dry-run/--no-dry-run",
@@ -273,17 +322,18 @@ def register_skills_commands(main_group: click.Group) -> None:
         "assume_yes",
         is_flag=True,
         default=False,
-        help="Assume yes to confirmation prompts (skip interactive prompt).",
+        help="Allow copying into a non-empty directory, like --force.",
     )
     def skills_install(
-        dest: str | None, force: bool, dry_run: bool, assume_yes: bool
+        dest: str | None, force: bool, dry_run: bool, assume_yes: bool, as_json: bool
     ) -> None:
         """Materialise the bundled ``_skills/scitex-agentic-journal/`` tree to disk.
 
         Example:
 
-          $ scitex-agentic-journal skills install --dest ~/.claude/skills
+        \b
           $ scitex-agentic-journal skills install --dry-run
+          $ scitex-agentic-journal skills install
           $ scitex-agentic-journal skills install --force
         """
         destination = _resolve_install_destination(dest)
@@ -294,14 +344,53 @@ def register_skills_commands(main_group: click.Group) -> None:
                 f"scitex-agentic-journal skills bundle not importable ({exc!r})."
             ) from exc
 
-        if dry_run:
-            click.echo(f"would create: {destination}")
+        # A late conflict must not leave earlier files overwritten.
+        for leaf in leaves:
+            target = destination / leaf
+            if target.is_dir():
+                raise click.ClickException(
+                    f"Cannot copy {leaf}: {target} is a directory. "
+                    "Choose another directory with --dest."
+                )
+
+        try:
+            exists = destination.exists()
+            requires_confirmation = (
+                exists and not force and not assume_yes and _needs_confirmation(destination, leaves)
+            )
+            confirmation = (
+                f"destination {destination} is not empty — pass "
+                "`--force` or `--yes` to overwrite matching files "
+                "and preserve unrelated files."
+            )
+            if not dry_run:
+                if requires_confirmation:
+                    raise click.ClickException(confirmation)
+                _copy_bundle_to(destination, leaves, overwrite=force or assume_yes)
+        except OSError as exc:
+            raise click.ClickException(f"Cannot install skills: {exc}") from exc
+
+        if as_json:
+            click.echo(
+                json.dumps(
+                    {
+                        "destination": str(destination),
+                        "files": leaves,
+                        "dry_run": dry_run,
+                        "requires_confirmation": requires_confirmation,
+                    },
+                    indent=2,
+                )
+            )
+        elif dry_run:
+            if requires_confirmation:
+                click.echo(confirmation)
+            if not exists:
+                click.echo(f"would create: {destination}")
             for leaf in leaves:
                 click.echo(f"would copy: {leaf} -> {destination / leaf}")
-            return
-
-        count = _copy_bundle_to(destination, leaves, overwrite=force or assume_yes)
-        click.echo(f"installed {count} skill leaf/leaves to {destination}")
+        else:
+            click.echo(f"installed {len(leaves)} skill leaf/leaves to {destination}")
 
 
 __all__ = ["register_skills_commands"]
