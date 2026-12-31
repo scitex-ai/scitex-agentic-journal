@@ -30,7 +30,15 @@ from scitex_agentic_journal._contracts import (
     vendored_entry,
     vendored_schema,
 )
-from scitex_agentic_journal._records import canonical_json, file_sha256, sha256_hex
+from scitex_agentic_journal._records import (
+    canonical_json,
+    file_sha256,
+    is_submission_id,
+    record_lock,
+    record_temporaries,
+    sha256_hex,
+    write_text_atomic,
+)
 
 MANIFEST = "submission.json"
 EVIDENCE_REPORT = "evidence-report.json"
@@ -153,6 +161,14 @@ def _check_files(result: BundleValidation, manifest: dict[str, Any]) -> None:
 
 
 def _check_policies(result: BundleValidation, manifest: dict[str, Any]) -> None:
+    parent = manifest.get("supersedes")
+    if parent is not None and not is_submission_id(parent):
+        result.add(
+            "invalid-supersedes",
+            "supersedes must be the previous submission ID (aj- followed by 16 "
+            "lowercase hexadecimal digits). For a first submission, omit it or use null.",
+            MANIFEST,
+        )
     for i, dataset in enumerate(manifest.get("data", [])):
         if dataset.get("access") != "public":
             result.add(
@@ -199,7 +215,11 @@ def _packet_place(claim: dict[str, Any]) -> tuple[str, str]:
 
 def _packet_reason(claim: dict[str, Any]) -> Any:
     """The reason a packet gives: for a step declared by hand, why it was declared."""
-    return claim[DECLARED]["reason"] if _packet_place(claim)[0] == DECLARED else claim["reason"]
+    return (
+        claim[DECLARED]["reason"]
+        if _packet_place(claim)[0] == DECLARED
+        else claim["reason"]
+    )
 
 
 def _packet_entries(packet: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -421,12 +441,21 @@ def seal_bundle(bundle_dir: Path | str) -> dict[str, str]:
     not make an otherwise invalid bundle valid.
     """
     root = Path(bundle_dir).expanduser().resolve()
+    with record_lock(root, directory_only=True):
+        return _seal_locked(root)
+
+
+def _seal_locked(root: Path) -> dict[str, str]:
     manifest_path = root / MANIFEST
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError(f"{manifest_path} must hold a JSON object")
     files: dict[str, str] = {}
+    scratch = root / ("journal-seal-" + sha256_hex(bytes(root)) + ".json")
+    partials = set(record_temporaries(scratch))
     for path in sorted(root.rglob("*")):
+        if path in partials:
+            continue
         rel = path.relative_to(root).as_posix()
         if path.is_symlink():
             raise ValueError(f"{rel} is a symlink; bundles must hold real files")
@@ -435,5 +464,7 @@ def seal_bundle(bundle_dir: Path | str) -> dict[str, str]:
         if path.is_file() and rel != MANIFEST:
             files[rel] = "sha256:" + file_sha256(path)
     manifest["files"] = files
-    manifest_path.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    write_text_atomic(
+        manifest_path, json.dumps(manifest, indent=1) + "\n", scratch=scratch
+    )
     return files

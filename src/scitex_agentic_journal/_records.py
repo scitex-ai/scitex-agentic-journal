@@ -14,8 +14,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import stat
+import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -30,32 +33,79 @@ class RecordError(RuntimeError):
     """A record is missing, malformed, or an id is not a valid record id."""
 
 
+class RecordNotFoundError(RecordError):
+    """No record exists at the requested path."""
+
+
 def journal_home(home: Path | None = None) -> Path:
     """Resolve the journal home directory (explicit > env > default)."""
     if home is not None:
         return Path(home)
     explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
     if explicit:
-        return Path(explicit)
+        # Check before Path drops the leading dot in a literal ./~/ folder.
+        path = Path(explicit)
+        return (path.expanduser() if explicit.startswith("~") else path).resolve()
     return Path.home() / ".scitex" / "agentic-journal"
+
+
+def is_submission_id(value: object) -> bool:
+    """Check the shape of a contract submission ID without looking it up."""
+    return isinstance(value, str) and _SUBMISSION_ID_RE.fullmatch(value) is not None
 
 
 def submission_dir(submission_id: str, home: Path | None = None) -> Path:
     """Directory of one contract-based submission; validates the id shape."""
-    if not _SUBMISSION_ID_RE.fullmatch(submission_id):
+    if not is_submission_id(submission_id):
         raise RecordError(
             f"invalid submission id {submission_id!r}; expected 'aj-' + 16 hex digits"
         )
     return journal_home(home) / "submissions" / submission_id
 
 
+def _generation(path: Path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size
+
+
 @contextmanager
-def record_lock(record_dir: Path) -> Iterator[None]:
-    """Exclusive lock on one submission's records (read-modify-write safety)."""
+def record_lock(
+    record_dir: Path,
+    *,
+    busy_message: str | None = None,
+    unchanged: tuple[Path, ...] = (),
+    directory_only: bool = False,
+) -> Iterator[None]:
+    """Serialize read/check/write. Reject a replacement planned on stale inputs.
+
+    Append and merge operations instead reload their inputs after acquisition.
+    For author directories, lock the directory itself to avoid adding a file.
+    """
+    before = [_generation(p) for p in unchanged]
     record_dir.mkdir(parents=True, exist_ok=True)
-    with (record_dir / ".lock").open("a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+    with ExitStack() as stack:
+        if directory_only:
+            fh = os.open(record_dir, os.O_RDONLY | os.O_DIRECTORY)
+            stack.callback(os.close, fh)
+        else:
+            fh = stack.enter_context((record_dir / ".lock").open("a"))
+        flags = fcntl.LOCK_EX
+        if busy_message is not None:
+            flags |= fcntl.LOCK_NB
         try:
+            fcntl.flock(fh, flags)
+        except BlockingIOError as exc:
+            if busy_message is None:
+                raise
+            raise RecordError(busy_message) from exc
+        try:
+            if before != [_generation(p) for p in unchanged]:
+                raise RecordError(
+                    "Another writer changed the records. Read the latest version and retry."
+                )
             yield
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
@@ -133,25 +183,133 @@ def utcnow_iso(now: datetime | None = None) -> str:
     return (now or datetime.now(timezone.utc)).isoformat()
 
 
-def write_record(path: Path, payload: dict[str, Any]) -> str:
+def record_temporaries(path: Path, *, pid_suffix: bool = False) -> list[Path]:
+    """Find regular files left by this record's writer while holding its lock."""
+    # Legacy write_record used a PID. mkstemp uses eight lowercase letters, digits
+    # or underscores. Never mistake a directory or a link for a partial write.
+    pattern = (
+        rf"\.{re.escape(path.name)}\.tmp-[1-9][0-9]*"
+        if pid_suffix
+        else rf"\.{re.escape(path.stem)}-[a-z0-9_]{{8}}"
+    )
+    return [
+        entry
+        for entry in path.parent.iterdir()
+        if re.fullmatch(pattern, entry.name) and stat.S_ISREG(entry.lstat().st_mode)
+    ]
+
+
+def write_text_atomic(
+    path: Path, text: str, *, replace: bool = True, scratch: Path | None = None
+) -> None:
+    """Commit a record only after its complete serialized bytes are flushed."""
+    scratch = scratch or path
+    descriptor, name = tempfile.mkstemp(prefix=f".{scratch.stem}-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if replace:
+            os.replace(name, path)
+        else:
+            # Publish the complete file only if the destination is still absent.
+            os.link(name, path)
+        if hasattr(os, "O_DIRECTORY"):
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    tidy_record(scratch, legacy=scratch == path)
+
+
+def tidy_record(path: Path, *, legacy: bool = True) -> None:
+    """Only after successful publication or verification, under the writer lock."""
+    for pid in (False, True) if legacy else (False,):
+        for partial in record_temporaries(path, pid_suffix=pid):
+            partial.unlink(missing_ok=True)
+
+
+def resume_copy(source: Path, stage: Path) -> None:
+    """Continue only a genuine partial copy. Never remove unknown entries."""
+    problem = RecordError(
+        f"Keep {stage} intact and ask the journal administrator to compare it "
+        "with the original files before retrying."
+    )
+    if stage.is_symlink() or (stage.exists() and not stage.is_dir()):
+        raise problem
+    for entry in stage.rglob("*"):
+        original = source / entry.relative_to(stage)
+        if entry.is_symlink() or original.is_symlink():
+            raise problem
+        if entry.is_dir() and original.is_dir():
+            continue
+        if not entry.is_file() or not original.is_file() or entry.stat().st_nlink != 1:
+            raise problem
+        with entry.open("rb") as partial, original.open("rb") as full:
+            while chunk := partial.read(1 << 20):
+                if full.read(len(chunk)) != chunk:
+                    raise problem
+    shutil.copytree(source, stage, symlinks=True, dirs_exist_ok=True)
+
+
+def write_record(
+    path: Path, payload: dict[str, Any], *, scratch: Path | None = None
+) -> str:
     """Atomically write ``payload`` as pretty JSON; return its canonical sha256."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    tmp.write_text(
+    # Preserve an occupied legacy temporary path, including directories and links.
+    legacy = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    if legacy.is_symlink() or (legacy.exists() and not legacy.is_file()):
+        raise FileExistsError(f"Check the unexpected entry {legacy} before retrying")
+    write_text_atomic(
+        path,
         json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
+        scratch=scratch,
     )
-    os.replace(tmp, path)
     return sha256_hex(canonical_json(payload))
+
+
+def persistent_id_for(payload: dict, submission_id: str) -> str | None:
+    """Prefer the nested ID. Older records may omit the submission ID."""
+    record = payload.get("record")
+    nested = record if isinstance(record, dict) else {}
+    for block in (payload, nested):
+        if block.get("submission_id", submission_id) != submission_id:
+            raise RecordError(f"expected submission_id {submission_id}")
+    for block in (nested, payload):
+        value = block.get("persistent_id")
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def read_submission_record(path: Path, submission_id: str) -> dict[str, Any]:
+    """Read a saved record and check that it belongs to the requested submission."""
+    record = read_record(path)
+    if record.get("submission_id") != submission_id:
+        raise RecordError(f"invalid {path}: expected submission_id {submission_id}")
+    return record
 
 
 def read_record(path: Path) -> dict[str, Any]:
     """Read a JSON record, raising :class:`RecordError` with the path on failure."""
-    if not path.is_file():
-        raise RecordError(f"record not found: {path}")
     try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise RecordError(f"record {path} is not a regular file")
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
+    except FileNotFoundError as e:
+        raise RecordNotFoundError(f"record not found: {path}") from e
+    except OSError as e:
+        raise RecordError(f"cannot read record {path}: {e}") from e
+    except UnicodeDecodeError as e:
+        raise RecordError(f"record {path} is not valid UTF-8") from e
+    except RecursionError as e:
+        raise RecordError(f"record {path} contains too many nested levels") from e
+    except ValueError as e:
         raise RecordError(f"record {path} is not valid JSON: {e}") from e
     if not isinstance(payload, dict):
         raise RecordError(f"record {path} must be a JSON object")

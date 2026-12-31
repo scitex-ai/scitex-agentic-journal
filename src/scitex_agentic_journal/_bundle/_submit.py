@@ -8,19 +8,26 @@ changed byte is a new submission (a revision links back via ``supersedes``).
 
 from __future__ import annotations
 
-import shutil
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from scitex_agentic_journal._bundle._validate import BundleValidation, validate_bundle
+from scitex_agentic_journal._bundle._validate import (
+    MANIFEST,
+    BundleValidation,
+    validate_bundle,
+)
 from scitex_agentic_journal._records import (
     RecordError,
+    file_sha256,
+    read_submission_record,
     record_lock,
-    read_record,
+    record_temporaries,
+    resume_copy,
     submission_dir,
     utcnow_iso,
-    write_record,
+    write_text_atomic,
 )
 
 INTAKE_RECORD = "intake.json"
@@ -44,6 +51,7 @@ class IntakeReceipt:
     submission_id: str
     record_dir: Path
     created: bool
+    resumed: bool = False
 
 
 def submit_bundle(
@@ -60,7 +68,12 @@ def submit_bundle(
     sid = validation.submission_id
     record_dir = submission_dir(sid, home)
     with record_lock(record_dir):
-        return _record_intake(validation, record_dir, now)
+        current = validate_bundle(validation.bundle_dir)
+        if not current.ok or current.manifest_sha256 != validation.manifest_sha256:
+            raise RecordError(
+                "The bundle changed. Validate the current files and retry."
+            )
+        return _record_intake(current, record_dir, now)
 
 
 def _record_intake(
@@ -70,57 +83,105 @@ def _record_intake(
     sid = validation.submission_id
     assert sid is not None and validation.manifest is not None
     intake_path = record_dir / INTAKE_RECORD
-    if intake_path.exists():
-        existing = read_record(intake_path)
+    partials = record_temporaries(intake_path)
+    recorded = intake_path.exists()
+    if recorded:
+        existing = read_submission_record(intake_path, sid)
         if existing.get("manifest_sha256") != validation.manifest_sha256:
             raise RecordError(
-                f"{intake_path} belongs to a different manifest "
-                f"({existing.get('manifest_sha256')}); refusing to overwrite"
+                f"The manifest_sha256 in {intake_path} is missing or does not "
+                "match this submission. Keep the original files and ask the "
+                "journal administrator to check the receipt before retrying."
             )
-        return IntakeReceipt(sid, record_dir, created=False)
+        if not partials:
+            return IntakeReceipt(sid, record_dir, created=False)
 
-    record_dir.mkdir(parents=True, exist_ok=True)
+    # A killed writer can leave its temporary file on either side of os.link.
+    remaining = set(record_dir.iterdir()) - {record_dir / ".lock", *partials}
+    resumed = bool(remaining or partials)
     staging = record_dir / f".{BUNDLE_COPY}.staging"
-    if staging.exists():
-        shutil.rmtree(staging)
-    shutil.copytree(validation.bundle_dir, staging, symlinks=True)
-    copied = validate_bundle(staging)
-    if not copied.ok or copied.manifest_sha256 != validation.manifest_sha256:
-        shutil.rmtree(staging)
-        raise RecordError("the bundle changed while it was being copied; resubmit it")
-    final = record_dir / BUNDLE_COPY
-    if final.exists():
-        shutil.rmtree(final)
-    staging.rename(final)
+    copying = remaining == {staging} and not partials
+    if resumed and not copying:
+        saved = record_dir / BUNDLE_COPY
+        reason = (
+            f"Cannot verify {INTAKE_RECORD} and saved files for {sid}. "
+            "Keep all files unchanged and ask the journal administrator "
+            "to check this submission ID before retrying."
+        )
+        if (
+            (not recorded and remaining != {saved})
+            or saved.is_symlink()
+            or not saved.is_dir()
+        ):
+            raise RecordError(reason)
+        try:
+            archived = validate_bundle(saved)
+            if (
+                not archived.ok
+                or archived.manifest_sha256 != validation.manifest_sha256
+                or file_sha256(saved / MANIFEST)
+                != file_sha256(validation.bundle_dir / MANIFEST)
+            ):
+                raise RecordError(reason)
+        except (OSError, ValueError, RecursionError) as exc:
+            raise RecordError(reason) from exc
+        if recorded:
+            for partial in partials:
+                partial.unlink()
+            return IntakeReceipt(sid, record_dir, created=False)
+    else:
+        try:
+            resume_copy(validation.bundle_dir, staging)
+        except RecordError as exc:
+            raise RecordError(
+                f"Cannot create {INTAKE_RECORD} for {sid}. Keep the files unchanged "
+                "and ask the journal administrator to compare .bundle.staging "
+                "with the original submission before retrying."
+            ) from exc
+        copied = validate_bundle(staging)
+        if not copied.ok or copied.manifest_sha256 != validation.manifest_sha256:
+            raise RecordError(
+                "the bundle changed while it was being copied; resubmit it"
+            )
+        staging.rename(record_dir / BUNDLE_COPY)
 
     manifest = validation.manifest
-    write_record(
-        intake_path,
-        {
-            "schema": "scitex-agentic-journal.intake-record",
-            "schema_version": "1.0",
-            "submission_id": sid,
-            "manifest_sha256": validation.manifest_sha256,
-            "received_at": utcnow_iso(now),
-            "source_path": str(validation.bundle_dir),
-            "title": manifest["title"],
-            "submitter_orcid": manifest["submitter_orcid"],
-            "repository": manifest["repository"],
-            "main_claims": manifest["main_claims"],
-            "supersedes": manifest.get("supersedes"),
-            "evidence_report": {
-                "schema_version": validation.evidence_report["schema_version"],
-                "provider": validation.evidence_report["provider"],
-                "claims": len(validation.evidence_report["claims"]),
-            },
+    payload = {
+        "schema": "scitex-agentic-journal.intake-record",
+        "schema_version": "1.0",
+        "submission_id": sid,
+        "manifest_sha256": validation.manifest_sha256,
+        "received_at": utcnow_iso(now),
+        "source_path": str(validation.bundle_dir),
+        "title": manifest["title"],
+        "submitter_orcid": manifest["submitter_orcid"],
+        "repository": manifest["repository"],
+        "main_claims": manifest["main_claims"],
+        "supersedes": manifest.get("supersedes"),
+        "evidence_report": {
+            "schema_version": validation.evidence_report["schema_version"],
+            "provider": validation.evidence_report["provider"],
+            "claims": len(validation.evidence_report["claims"]),
         },
-    )
-    return IntakeReceipt(sid, record_dir, created=True)
+    }
+    try:
+        write_text_atomic(
+            intake_path,
+            json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            replace=False,
+        )
+    except (OSError, UnicodeError) as exc:
+        raise RecordError(
+            f"Could not save {INTAKE_RECORD} for {sid}. Keep the saved copy and "
+            "submit the same bundle again after correcting the storage or path error."
+        ) from exc
+    return IntakeReceipt(sid, record_dir, created=True, resumed=resumed)
 
 
 def load_intake(submission_id: str, *, home: Path | None = None) -> dict:
     """Read the intake record of a submission."""
-    return read_record(submission_dir(submission_id, home) / INTAKE_RECORD)
+    path = submission_dir(submission_id, home) / INTAKE_RECORD
+    return read_submission_record(path, submission_id)
 
 
 def bundle_path(submission_id: str, *, home: Path | None = None) -> Path:

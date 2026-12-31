@@ -13,6 +13,7 @@ from scitex_agentic_journal._records import (
     submission_sha256,
     tree_sha256,
     write_record,
+    write_text_atomic,
 )
 
 
@@ -25,6 +26,30 @@ def test_malformed_submission_ids_are_refused(tmp_path, bad):
     # Assert
     with pytest.raises(RecordError):
         call()
+
+
+def test_directory_at_record_path_is_not_a_missing_record(tmp_path):
+    # Arrange
+    path = tmp_path / "intake.json"
+    path.mkdir()
+    # Act / Assert
+    with pytest.raises(RecordError, match="not a regular file"):
+        read_record(path)
+
+
+def test_atomic_write_preserves_previous_record_on_encoding_failure(tmp_path):
+    # Arrange
+    path = tmp_path / "review.json"
+    path.write_text("{}", encoding="utf-8")
+    # Act
+    try:
+        write_text_atomic(path, "\ud800")
+    except UnicodeEncodeError:
+        failed = True
+    else:
+        failed = False
+    # Assert
+    assert failed and path.read_bytes() == b"{}" and list(tmp_path.iterdir()) == [path]
 
 
 def test_written_record_round_trips(tmp_path):

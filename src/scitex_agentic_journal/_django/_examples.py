@@ -23,16 +23,20 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 from pathlib import Path
 from typing import Any
 
 from scitex_agentic_journal._gate1 import ClewVerification, OrcidRecord
+from scitex_agentic_journal._records import (
+    record_lock,
+    record_temporaries,
+    write_text_atomic,
+)
 from scitex_agentic_journal._submit import (
     Gate1Verdict,
     load_submission,
-    persist_verdict,
 )
+from scitex_agentic_journal._submit._persist import gate_payload
 
 EXAMPLE_SUBMISSION_ID = "example-project-mnist"
 """Fixed submission id for the demo record (never minted, never duplicated)."""
@@ -54,7 +58,10 @@ def _check_example_target(target):
     if target.is_symlink() or not target.is_dir():
         raise ExampleConflict("Existing example target must be preserved")
     allowed = {"gate1.json", "decision.json", "persistent_id.json"}
+    partials = {p for name in allowed for p in record_temporaries(target / name)}
     for path in target.iterdir():
+        if path in partials:
+            continue
         if path.name not in allowed or path.is_symlink() or not path.is_file():
             raise ExampleConflict("Unexpected example content must be preserved")
         try:
@@ -128,9 +135,8 @@ def load_example_project(
     """Materialize the example bundle as one labeled demo submission.
 
     Validates the real ``bundle.yaml`` via :func:`load_submission`,
-    persists a real-shaped Gate-1 record via :func:`persist_verdict`
-    (pure construction — Gate-1 itself is NOT executed), renames the
-    record dir to the fixed example id, and adds the labeled demo
+    constructs a labeled Gate-1 record
+    (pure construction — Gate-1 itself is NOT executed), uses the fixed example id, and adds the labeled demo
     decision + persistent-id records the dashboard / share views read.
 
     Raises
@@ -154,9 +160,14 @@ def load_example_project(
         )
     from ._leaf import _submission_home
 
-    _check_example_target(
-        _submission_home(home) / "submissions" / EXAMPLE_SUBMISSION_ID
-    )
+    target = _submission_home(home) / "submissions" / EXAMPLE_SUBMISSION_ID
+    _check_example_target(target)
+    with record_lock(target, unchanged=(target / "gate1.json",), directory_only=True):
+        _check_example_target(target)
+        return _load_locked(bundle, target, now)
+
+
+def _load_locked(bundle, target, now):
     submission = load_submission(bundle)
     verdict = Gate1Verdict(
         submission=submission,
@@ -176,19 +187,15 @@ def load_example_project(
             raw_stdout="example record — clew not executed",
         ),
     )
-    persisted = persist_verdict(verdict, home=home, now=now, key=EXAMPLE_SUBMISSION_ID)
-    target = persisted.record_dir.parent / EXAMPLE_SUBMISSION_ID
-    if target.is_dir():
-        shutil.rmtree(target)
-    persisted.record_dir.rename(target)
     gate1_path = target / "gate1.json"
-    gate1_payload = json.loads(gate1_path.read_text(encoding="utf-8"))
+    gate1_payload = gate_payload(
+        verdict, EXAMPLE_SUBMISSION_ID, now, EXAMPLE_SUBMISSION_ID
+    )
     gate1_payload["example"] = True
     gate1_payload["note"] = "demo record — gate-1 checks not executed"
-    gate1_path.write_text(
-        json.dumps(gate1_payload, indent=2, sort_keys=True), encoding="utf-8"
-    )
-    (target / "decision.json").write_text(
+    write_text_atomic(gate1_path, json.dumps(gate1_payload, indent=2, sort_keys=True))
+    write_text_atomic(
+        target / "decision.json",
         json.dumps(
             {
                 "record": {
@@ -200,9 +207,9 @@ def load_example_project(
             indent=2,
             sort_keys=True,
         ),
-        encoding="utf-8",
     )
-    (target / "persistent_id.json").write_text(
+    write_text_atomic(
+        target / "persistent_id.json",
         json.dumps(
             {
                 "record": {
@@ -213,7 +220,6 @@ def load_example_project(
             indent=2,
             sort_keys=True,
         ),
-        encoding="utf-8",
     )
     return {
         "submission_id": EXAMPLE_SUBMISSION_ID,

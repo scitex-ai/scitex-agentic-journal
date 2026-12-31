@@ -50,7 +50,7 @@ from typing import Final, Sequence
 from scitex_agentic_journal._gate1._errors import GateFailure
 
 DEFAULT_VERIFY_TIMEOUT_S: Final[float] = 120.0
-"""Hard ceiling for ``clew claim verify`` — the gate must not hang."""
+"""Hard ceiling for ``clew dag --claims --json`` — the gate must not hang."""
 
 CLEW_MARKER_DIR: Final[str] = ".clew"
 """Legacy marker: ``clew init`` wrote project metadata here. Still accepted."""
@@ -65,7 +65,7 @@ CLEW_MARKER_DIRS: Final[tuple[str, ...]] = (CLEW_STATE_DIR, CLEW_MARKER_DIR)
 
 @dataclass(frozen=True)
 class ClewVerification:
-    """The structured outcome of running ``clew dag --claims``.
+    """The structured outcome of running ``clew dag --claims --json``.
 
     Attributes
     ----------
@@ -138,26 +138,25 @@ def _find_clew_project_dir(bundle_root: Path) -> Path:
 
 def _resolve_clew_binary(explicit: str | None) -> str:
     """Return the absolute path to a usable ``clew`` binary or raise."""
+    path = shutil.which(explicit or "clew")
+    if path:
+        # The verifier runs with the project directory as its working directory.
+        return str(Path(path).absolute())
     if explicit:
-        path = shutil.which(explicit) or (explicit if Path(explicit).is_file() else None)
-        if not path:
-            raise GateFailure(
-                "clew_dag",
-                "configured `clew` binary not found",
-                f"requested: {explicit!r}",
-            )
-        return path
-    path = shutil.which("clew")
-    if not path:
         raise GateFailure(
             "clew_dag",
-            "`clew` CLI not on PATH",
-            (
-                "Install `scitex-clew` (`pip install scitex-clew`) or set "
-                "`SCITEX_AGENTIC_JOURNAL_CLEW_BIN` to an absolute path."
-            ),
+            "configured `clew` binary not found or not executable",
+            f"Use an executable's absolute path. Requested: {explicit!r}",
         )
-    return path
+    raise GateFailure(
+        "clew_dag",
+        "`clew` CLI not on PATH",
+        (
+            "Install `scitex-clew` or add the directory containing `clew` "
+            "to PATH. In Python, pass the executable's absolute path "
+            "as `clew_bin=` to `verify_clew_dag()`."
+        ),
+    )
 
 
 _STORE_PROVISION_MARKERS: Final[tuple[str, ...]] = (
@@ -185,19 +184,33 @@ def _run_clew_dag_verify(
             cmd,
             cwd=str(project_dir),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=timeout_s,
         )
+    except UnicodeDecodeError as e:
+        raise GateFailure(
+            "clew_dag",
+            "Clew output is not valid UTF-8",
+            "Run `clew dag --claims --json` in the project directory and "
+            "check that both output and diagnostics use UTF-8.",
+        ) from e
     except FileNotFoundError as e:
         raise GateFailure(
             "clew_dag",
             "`clew` binary disappeared between resolve and exec",
             f"{e}",
         ) from e
+    except OSError as e:
+        raise GateFailure(
+            "clew_dag",
+            "cannot start `clew dag --claims --json`",
+            "Check the Clew installation, execute permissions on the binary, "
+            f"and access to the project directory. {e}",
+        ) from e
     except subprocess.TimeoutExpired as e:
         raise GateFailure(
             "clew_dag",
-            f"`clew dag --claims` exceeded {timeout_s:.0f}s",
+            f"`clew dag --claims --json` exceeded {timeout_s:g}s",
             f"cwd: {project_dir}",
         ) from e
     return result.stdout, result.stderr, result.returncode
@@ -219,7 +232,7 @@ def _raise_for_unprovisioned_store(stderr: str, project_dir: Path) -> None:
 
 
 def _parse_dag_payload(payload: dict) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Return ``(green_ids, red_ids)`` from a ``clew dag --json`` payload.
+    """Return ``(green_ids, red_ids)`` from a ``clew dag --claims --json`` payload.
 
     Runs carry ``session_id`` + ``is_verified`` (``scitex-clew`` 0.21.0
     ``_dag_payload`` shape). A run counts green only when
@@ -231,7 +244,7 @@ def _parse_dag_payload(payload: dict) -> tuple[tuple[str, ...], tuple[str, ...]]
     if not isinstance(runs, list):
         raise GateFailure(
             "clew_dag",
-            "`clew dag --json` runs field is not a list",
+            "`clew dag --claims --json` runs field is not a list",
             f"got: {type(runs).__name__}",
         )
     green: list[str] = []
@@ -240,8 +253,8 @@ def _parse_dag_payload(payload: dict) -> tuple[tuple[str, ...], tuple[str, ...]]
         if not isinstance(run, dict):
             raise GateFailure(
                 "clew_dag",
-                "run entry is not an object",
-                f"entry index {i}: {run!r}",
+                "`clew dag --claims --json` run entry is not an object",
+                f"entry index {i}: got {type(run).__name__}",
             )
         run_id = str(run.get("session_id", f"<run-{i}>"))
         if run.get("is_verified") is True:
@@ -266,8 +279,8 @@ def _parse_legacy_claims_payload(
         if not isinstance(claim, dict):
             raise GateFailure(
                 "clew_dag",
-                "claim entry is not an object",
-                f"entry index {i}: {claim!r}",
+                "`clew dag --claims --json` claim entry is not an object",
+                f"entry index {i}: got {type(claim).__name__}",
             )
         claim_id = str(claim.get("id", f"<claim-{i}>"))
         status = str(claim.get("status", "")).lower()
@@ -297,7 +310,8 @@ def _parse_verification_payload(
         raise GateFailure(
             "clew_dag",
             "`clew dag --claims --json` did not emit valid JSON",
-            f"first 200 chars of stdout: {stdout[:200]!r} (error: {e})",
+            f"Check line {e.lineno}, column {e.colno} of the command output. "
+            "Only JSON should go to stdout. Send diagnostic messages to stderr.",
         ) from e
     if isinstance(payload, dict) and "runs" in payload:
         return _parse_dag_payload(payload)
@@ -309,7 +323,8 @@ def _parse_verification_payload(
         raise GateFailure(
             "clew_dag",
             "`clew dag --claims --json` returned an unknown shape",
-            f"top-level type: {type(payload).__name__}",
+            f"Got {type(payload).__name__}. Expected an object with a `runs` "
+            "or `claims` list, or a bare list of claims.",
         )
     if not isinstance(claims, list):
         raise GateFailure(
@@ -332,12 +347,13 @@ def verify_clew_dag(
     ----------
     bundle_root :
         Path to the submission bundle (LaTeX + Clew project + assets).
-        We locate the ``.clew/`` project under this root.
+        We look for ``.scitex/clew/`` or the legacy ``.clew/`` marker at the
+        root or one directory below it.
     clew_bin :
         Optional explicit path to the ``clew`` binary. When ``None`` we
         resolve from ``PATH``.
     timeout_s :
-        Hard ceiling for the ``clew claim verify`` subprocess. Defaults
+        Hard ceiling for the ``clew dag --claims --json`` subprocess. Defaults
         to :data:`DEFAULT_VERIFY_TIMEOUT_S`.
 
     Returns
@@ -350,7 +366,7 @@ def verify_clew_dag(
     GateFailure
         - No Clew project marker in the bundle.
         - ``clew`` binary not resolvable.
-        - ``clew dag --claims`` timed out.
+        - ``clew dag --claims --json`` timed out.
         - ``clew dag --claims --json`` emitted unparseable JSON.
         - Clew store not provisioned (actionable: infra migration identity).
         - Verification returned zero runs (DAG empty).
@@ -370,6 +386,13 @@ def verify_clew_dag(
         resolved_bin, project_dir, timeout_s=timeout_s
     )
     _raise_for_unprovisioned_store(stderr, project_dir)
+    if not stdout or stdout.isspace():
+        raise GateFailure(
+            "clew_dag",
+            "`clew dag --claims --json` produced no output on stdout",
+            f"returncode={returncode}. Run the command in the project directory "
+            "and check stderr for diagnostics.",
+        )
     green, red = _parse_verification_payload(stdout)
     total = len(green) + len(red)
     verification = ClewVerification(
@@ -384,18 +407,21 @@ def verify_clew_dag(
             "clew_dag",
             "Clew DAG present but verifies zero claims",
             (
-                f"project: {project_dir}; `clew dag --claims` returncode={returncode}; "
-                "submission requires the project to declare at least one claim."
+                f"Run `clew dag --claims --json` in {project_dir} "
+                f"(last returncode={returncode}). Check that the project includes "
+                "the runs supporting your claims. Submission requires at least "
+                "one verified run."
             ),
         )
     if not green:
         raise GateFailure(
             "clew_dag",
-            f"all {total} Clew claim(s) red",
+            f"Clew reported 0 of {total} results as verified",
             (
-                f"project: {project_dir}; failing run session ids: "
-                f"{', '.join(red) if red else '<none>'}; returncode={returncode}; "
-                "Gate-1 requires at least one verified run."
+                f"Unverified run or claim IDs: {', '.join(red)}. "
+                f"Run `clew dag --claims --json` in {project_dir} "
+                f"(last returncode={returncode}) and check these entries. "
+                "Submission requires at least one verified run."
             ),
         )
     # At least one green — gate passes regardless of `clew`'s exit code.

@@ -8,6 +8,7 @@ on every malformed-manifest path. No silent defaults beyond
 
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -18,20 +19,49 @@ from scitex_agentic_journal._submit._types import Submission
 MANIFEST_FILENAME = "bundle.yaml"
 """Canonical filename for the submission manifest inside a bundle."""
 
-_REQUIRED_FIELDS = ("orcid_id", "code_repo_url")
-"""Manifest keys that must be present for Gate-1 to run at all."""
+_FIELD_GUIDANCE = {
+    "orcid_id": "Enter your ORCID iD, including the hyphens.",
+    "code_repo_url": "Enter the repository URL for your code.",
+}
 
 
 class SubmissionLoadError(Exception):
     """Bundle / manifest is missing, unparseable, or under-specified."""
 
 
+def _read_manifest(path: Path) -> str:
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise SubmissionLoadError(f"manifest {path} must be a regular file.")
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError as e:
+        raise SubmissionLoadError(
+            f"bundle is missing the {MANIFEST_FILENAME} manifest: {path}"
+        ) from e
+    except UnicodeDecodeError as e:
+        raise SubmissionLoadError(
+            f"Cannot decode {path}. Save the manifest as UTF-8 and retry."
+        ) from e
+    except OSError as e:
+        raise SubmissionLoadError(f"Cannot read {path}: {e.strerror}") from e
+
+
 def _read_yaml_text(text: str, manifest_path: Path) -> dict[str, Any]:
     try:
         payload = yaml.safe_load(text)
     except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        location = ""
+        if mark is not None:
+            location = f" at line {mark.line + 1}, column {mark.column + 1}"
         raise SubmissionLoadError(
-            f"manifest {manifest_path} is not valid YAML: {e}"
+            f"manifest {manifest_path} is not valid YAML{location}. "
+            "Check the syntax and use spaces for indentation."
+        ) from e
+    except (ValueError, OverflowError) as e:
+        raise SubmissionLoadError(
+            f"Cannot read a value in {manifest_path}. Check dates and numbers "
+            "or quote values intended as text."
         ) from e
     if payload is None:
         raise SubmissionLoadError(
@@ -49,13 +79,14 @@ def _read_yaml_text(text: str, manifest_path: Path) -> dict[str, Any]:
 def _require_string(payload: dict[str, Any], key: str, manifest_path: Path) -> str:
     if key not in payload:
         raise SubmissionLoadError(
-            f"manifest {manifest_path} is missing required key {key!r}."
+            f"manifest {manifest_path} is missing required key {key!r}. "
+            f"{_FIELD_GUIDANCE[key]}"
         )
     value = payload[key]
     if not isinstance(value, str) or not value.strip():
         raise SubmissionLoadError(
             f"manifest {manifest_path} key {key!r} must be a non-empty "
-            f"string; got {value!r}."
+            f"string. {_FIELD_GUIDANCE[key]}"
         )
     return value.strip()
 
@@ -69,7 +100,8 @@ def _resolve_clew_project_dir(
     if not isinstance(raw, str) or not raw.strip():
         raise SubmissionLoadError(
             f"manifest {manifest_path} key 'clew_project_path' must be "
-            f"a non-empty string when present; got {raw!r}."
+            "a non-empty string when present. Enter the Clew project folder. "
+            'Omit the key or set it to "." to start in the bundle folder.'
         )
     candidate = Path(raw)
     if not candidate.is_absolute():
@@ -94,8 +126,8 @@ def load_submission(bundle_dir: Path | str) -> Submission:
     ------
     SubmissionLoadError
         - bundle_dir does not exist or is not a directory.
-        - manifest is missing, empty, non-YAML, non-mapping, or
-          missing a required key.
+        - manifest is missing, unreadable, not UTF-8, empty, invalid YAML,
+          not a mapping, or missing a required key.
         - `clew_project_path` is set to a non-string / empty value.
 
     Notes
@@ -116,16 +148,7 @@ def load_submission(bundle_dir: Path | str) -> Submission:
             f"bundle path is not a directory: {root}"
         )
     manifest_path = root / MANIFEST_FILENAME
-    if not manifest_path.is_file():
-        raise SubmissionLoadError(
-            f"bundle is missing the {MANIFEST_FILENAME} manifest: "
-            f"{manifest_path}"
-        )
-    payload = _read_yaml_text(
-        manifest_path.read_text(encoding="utf-8"), manifest_path
-    )
-    for key in _REQUIRED_FIELDS:
-        _require_string(payload, key, manifest_path)
+    payload = _read_yaml_text(_read_manifest(manifest_path), manifest_path)
     return Submission(
         bundle_dir=root,
         orcid_id=_require_string(payload, "orcid_id", manifest_path),
