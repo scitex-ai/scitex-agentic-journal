@@ -4,6 +4,14 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Bundle validation now checks the format of `supersedes` when reading new
+  and archived bundles. An empty string or version label triggers
+  `invalid-supersedes`. Use the previous submission ID for a revision.
+  For a first submission omit the field or use `null`. Correct a working
+  copy because changing the manifest changes the submission ID.
+
 ### Fixed
 
 - `bundle validate` refused every submission made with a current Live Paper or Clew. The journal

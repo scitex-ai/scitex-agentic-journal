@@ -13,12 +13,11 @@ submits a bundle, performs validation, starts review, signs, or publishes.
 
 ## Discovery
 
-Install `scitex-agentic-journal[mcp]` (FastMCP >=2.14.0), then inspect actual in-memory FastMCP schema:
+Install the MCP extra (FastMCP >=2.14.0) and inspect the available tools:
 
 ```bash
+python -m pip install 'scitex-agentic-journal[mcp]'
 scitex-agentic-journal mcp list-tools --json
-scitex-agentic-journal list-python-apis --json
-scitex-dev dev skills list --package scitex-agentic-journal --json
 ```
 
 The MCP list contains only implemented handlers: currently `aj_get_submission`.
@@ -28,7 +27,41 @@ returns `{"submission_id": "missing", "found": false}` without creating an archi
 Found records use the existing Web detail summary (`has_gate1`, `has_review`,
 `has_decision`, verdict and persistent ID), not a fabricated validation result.
 
-## Python and operator boundary
+## Look up a local record
+
+Run this as a Python script. The client and server run in the same process.
+Replace `journal-home` with the folder containing `submissions/`. This example
+looks for the [demo record](16_demo-and-mounted-archive.md) without creating it.
+
+```python
+import asyncio
+from pathlib import Path
+
+from fastmcp import Client
+from scitex_agentic_journal._mcp import build_fastmcp_server
+
+
+async def lookup():
+    server = build_fastmcp_server(home=Path("journal-home"))
+    arguments = {"submission_id": "example-project-mnist"}
+    async with Client(server) as client:
+        result = await client.call_tool("aj_get_submission", arguments)
+    record = result.data
+    if not record["found"]:
+        print("No matching submission in this archive.")
+    elif record["example"]:
+        print("Demo record only. No editorial decision was made.")
+    else:
+        print(record["submission_id"], record["has_review"])
+
+
+asyncio.run(lookup())
+```
+
+For another record, change `submission_id`. The `has_review` flag indicates
+that a review record exists. It can be a test placeholder.
+
+## Direct Python lookup
 
 ```python
 from scitex_agentic_journal import get_submission
@@ -38,14 +71,7 @@ result = get_submission("missing")
 
 `get_submission(..., home=path)` is an operator-owned Python override. The default
 is `$SCITEX_AGENTIC_JOURNAL_HOME`, then `~/.scitex/agentic-journal`. The read does
-not create directories. The server constructor binds one local archive once:
-
-```python
-from pathlib import Path
-from scitex_agentic_journal._mcp import build_fastmcp_server
-
-server = build_fastmcp_server(home=Path("/operator/owned/journal"))
-```
+not create directories. The MCP server above binds one local archive when built.
 
 The builder does not launch a transport. There is no `mcp serve`/`start` CLI or
 executable `_mcp.__main__`. It does not implement network authentication, per-user

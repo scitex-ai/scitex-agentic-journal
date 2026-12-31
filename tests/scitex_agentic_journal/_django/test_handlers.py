@@ -445,7 +445,7 @@ def test_persist_same_key_single_record_dir(_home) -> None:
     _home
     # Act
     receipt = _persisted_record(_home, key="abc123")
-    second = _persisted_record(_home, key="abc123")
+    _persisted_record(_home, key="abc123")
     # Assert
     assert sorted(p.name for p in (_home / "submissions").iterdir()) == [
         receipt.submission_id

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 
 import pytest
 from click.testing import CliRunner
 
 from scitex_agentic_journal._cli import main
+from scitex_agentic_journal._contracts import journal_schema
 from scitex_agentic_journal._records import read_record, record_lock
 from tests.scitex_agentic_journal._contract_helpers import (
     REFERENCE_BUNDLE,
@@ -64,6 +66,49 @@ def test_seal_json_refuses_invalid_directory_without_writing(run, tmp_path, name
     ) == (2, 2, False, True, [draft], "unchanged")
 
 
+@pytest.mark.parametrize("command,code", [("seal", 2), ("validate", 1), ("submit", 1)])
+def test_guide_explains_nonexistent_bundle_directory(run, tmp_path, command, code):
+    # Arrange
+    missing = tmp_path / "absent-draft"
+    guide = run("skills", "get", "04_cli-reference")
+    section = guide.stdout.partition("## Exit codes")[2]
+    # Act
+    result = run("bundle", command, str(missing), "--json")
+    # Assert
+    report = json.loads(result.stdout)
+    assert (
+        guide.exit_code == 0
+        and f"| `bundle {command}` | {code} |" in section
+        and result.exit_code == code
+        and report["ok"] is False
+        and missing.name in result.stdout
+        and not missing.exists()
+        and not (tmp_path / "home" / "submissions").exists()
+    ), result.output
+
+
+def test_validate_recovers_from_selecting_the_parent_directory(run, tmp_path):
+    # Arrange
+    bundle = copy_reference_bundle(tmp_path / "draft")
+    guide = run("skills", "get", "04_cli-reference")
+    # Act
+    parent = run("bundle", "validate", str(tmp_path), "--json")
+    corrected = run("bundle", "validate", str(bundle), "--json")
+    # Assert
+    findings = json.loads(parent.stdout)["findings"]
+    assert (
+        guide.exit_code == 0
+        and "`missing-file`" in guide.stdout
+        and "`bundle validate ./draft --json`" in guide.stdout
+        and parent.exit_code == 1
+        and ("missing-file", "submission.json")
+        in {(item["code"], item["path"]) for item in findings}
+        and not (tmp_path / "submission.json").exists()
+        and corrected.exit_code == 0
+        and json.loads(corrected.stdout)["ok"] is True
+    ), parent.output
+
+
 def test_seal_excludes_only_the_root_manifest(run, tmp_path):
     # Arrange
     bundle = copy_reference_bundle(tmp_path / "bundle")
@@ -97,6 +142,112 @@ def test_seal_without_json_keeps_usage_text(run):
     assert (result.exit_code, "Usage:" in result.output) == (2, True)
 
 
+def test_cli_guide_explains_missing_argument_streams(run, split_runner):
+    # Arrange
+    guide = run("skills", "get", "04_cli-reference").stdout.split("## Exit codes")[1]
+    command = ("bundle", "validate")
+    # Act
+    plain = split_runner.invoke(main, command)
+    structured = split_runner.invoke(main, [*command, "--json"])
+    # Assert
+    error = json.loads(structured.stdout)
+    assert (
+        "bundle validate --json" in guide
+        and "BUNDLE_DIR" in guide
+        and "Exit 2: read `error`" in guide
+        and plain.exit_code == structured.exit_code == error["exit_code"] == 2
+        and not plain.stdout
+        and "BUNDLE_DIR" in plain.stderr
+        and not structured.stderr
+        and error["ok"] is False
+        and "BUNDLE_DIR" in error["error"]
+        and "findings" not in error
+    )
+
+
+def test_cli_guide_distinguishes_findings_from_missing_records(run, tmp_path):
+    # Arrange
+    guide = run("skills", "get", "04_cli-reference").stdout.split("## Exit codes")[1]
+    examples = [
+        line.split()[1:]
+        for line in guide.splitlines()
+        if line.startswith("scitex-agentic-journal ")
+    ]
+    validate = next(args for args in examples if args[:2] == ["bundle", "validate"])
+    show = next(args for args in examples if args[:2] == ["admission", "show"])
+    validate[2] = str(tmp_path / "missing")
+    # Act
+    checked = run(*validate)
+    missing = run(*show)
+    # Assert
+    report = json.loads(checked.stdout)
+    error = json.loads(missing.stdout)
+    assert (
+        "Exit 1: read `findings`" in guide
+        and checked.exit_code == missing.exit_code == 1
+        and report["ok"] is False
+        and report["findings"][0]["code"] == "not-a-directory"
+        and error["exit_code"] == 1
+        and "record not found" in error["error"]
+    )
+
+
+def test_readme_prepares_inputs_before_sealing_and_offers_a_read_only_example(run):
+    # Arrange
+    root = REFERENCE_BUNDLE.parents[3]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    quick = readme.split("## Quick Start", 1)[1]
+    before, seal, _ = quick.partition("scitex-agentic-journal bundle seal")
+    prefix = "scitex-agentic-journal bundle validate tests/"
+    example = next(line for line in before.splitlines() if line.startswith(prefix))
+    required = (
+        "submission.json",
+        "manuscript/",
+        "evidence-report.json",
+        "review-packet/review.json",
+        "review-packet/review.txt",
+        "references.bib",
+    )
+    # Act
+    _, group, action, relative_path = example.split()
+    folder = root / relative_path
+    result = run(group, action, str(folder))
+    # Assert
+    assert (
+        seal
+        and all(f"`{name}`" in before for name in required)
+        and folder == REFERENCE_BUNDLE
+        and result.exit_code == 0
+        and "BUNDLE VALID" in result.stdout
+    ), result.output
+
+
+def test_invalid_previous_id_produces_no_receipt(run, tmp_path):
+    # Arrange
+    bundle = copy_reference_bundle(tmp_path / "revision")
+    manifest = read_manifest(bundle)
+    write_manifest(bundle, {**manifest, "supersedes": "v1.0.0"})
+    guide = run("skills", "get", "17_contract-submission")
+    # Act
+    checked = run("bundle", "validate", str(bundle), "--json")
+    rejected = run("bundle", "submit", str(bundle), "--json")
+    # Assert
+    report = json.loads(checked.stdout)
+    failure = json.loads(rejected.stdout)
+    assert (
+        checked.exit_code == rejected.exit_code == 1
+        and report["ok"] is False
+        and report["submission_id"].startswith("aj-")
+        and "invalid-supersedes" in {f["code"] for f in report["findings"]}
+        and failure["ok"] is False
+        and "invalid-supersedes" in rejected.stdout
+        and "record_dir" not in failure
+        and "created" not in failure
+        and not (tmp_path / "home" / "submissions").exists()
+        and "Validation does not create a receipt" in guide.stdout
+    )
+
+
 def test_corrected_revision_uses_the_previous_receipt_id(run, tmp_path):
     # Arrange
     first = run("bundle", "submit", str(REFERENCE_BUNDLE), "--json")
@@ -125,6 +276,62 @@ def test_corrected_revision_uses_the_previous_receipt_id(run, tmp_path):
         and receipt["submission_id"] != parent
         and receipt["record_dir"] == str(folder)
         and read_record(folder / "intake.json")["supersedes"] == parent
+    )
+
+
+def test_quick_starts_show_where_a_repeat_submission_was_saved(run, tmp_path):
+    # Arrange
+    readme = REFERENCE_BUNDLE.parents[3] / "README.md"
+    guide = run("skills", "get", "02_quick-start")
+    prefix = "scitex-agentic-journal bundle submit ./submission"
+    commands = [
+        next(line for line in text.splitlines() if line.startswith(prefix))
+        for text in (readme.read_text(encoding="utf-8"), guide.stdout)
+    ]
+    bundle = copy_reference_bundle(tmp_path / "submission")
+    # Act
+    results = []
+    for line in commands:
+        args = line.split()[1:]
+        args[2] = str(bundle)
+        results.append(run(*args))
+    first, repeat = [json.loads(result.stdout) for result in results]
+    folder = tmp_path / "home" / "submissions" / first["submission_id"]
+    # Assert
+    assert (
+        all(result.exit_code == 0 for result in results)
+        and first["created"] is True
+        and first["record_dir"] == str(folder)
+        and repeat == {**first, "created": False}
+        and (folder / "intake.json").is_file()
+        and (folder / "bundle" / "submission.json").is_file()
+    )
+
+
+def test_submit_help_leads_to_the_saved_copy_check(run, tmp_path):
+    # Arrange
+    help_text = run("bundle", "submit", "--help")
+    examples = [
+        shlex.split(line.strip())[2:]
+        for line in help_text.stdout.splitlines()
+        if line.strip().startswith("$ scitex-agentic-journal ")
+    ]
+    submit, guide = examples
+    bundle = copy_reference_bundle(tmp_path / "submission")
+    submit[2] = str(bundle)
+    # Act
+    first = run(*submit)
+    repeat = run(*submit)
+    instructions = run(*guide)
+    # Assert
+    receipt = json.loads(first.stdout)
+    assert (
+        help_text.exit_code == first.exit_code == repeat.exit_code == 0
+        and receipt["created"] is True
+        and json.loads(repeat.stdout) == {**receipt, "created": False}
+        and "record_dir" in help_text.stdout
+        and instructions.exit_code == 0
+        and 'bundle validate "RECORD_DIR/bundle" --json' in instructions.stdout
     )
 
 
@@ -412,6 +619,88 @@ def test_preprint_reports_damaged_admission_as_unreadable(run, tmp_path):
     assert result.exit_code == 1 and "admission.json" in error["error"]
 
 
+def test_quick_start_checks_the_saved_copy_without_resealing(run, tmp_path):
+    # Arrange
+    guide = run("skills", "get", "02_quick-start")
+    prefix = "scitex-agentic-journal bundle validate "
+    line = next(
+        row
+        for row in guide.stdout.splitlines()
+        if row.startswith(prefix) and "RECORD_DIR" in row
+    )
+    receipt = run("bundle", "submit", str(REFERENCE_BUNDLE), "--json")
+    record = json.loads(receipt.stdout)
+    args = shlex.split(line)[1:]
+    args[2] = args[2].replace("RECORD_DIR", record["record_dir"])
+    saved = tmp_path / "home" / "submissions" / record["submission_id"] / "bundle"
+    manifest = (saved / "submission.json").read_bytes()
+    # Act
+    valid = run(*args)
+    (saved / "references.bib").write_text("changed", encoding="utf-8")
+    changed = run(*args)
+    # Assert
+    findings = json.loads(changed.stdout)["findings"]
+    assert (
+        valid.exit_code == 0
+        and json.loads(valid.stdout)["submission_id"] == record["submission_id"]
+        and changed.exit_code == 1
+        and "hash-mismatch" in {finding["code"] for finding in findings}
+        and (saved / "submission.json").read_bytes() == manifest
+    )
+
+
+def test_valid_saved_copy_does_not_confirm_an_intake_record(run, tmp_path):
+    # Arrange
+    source = str(REFERENCE_BUNDLE)
+    validated = run("bundle", "validate", source, "--json")
+    sid = json.loads(validated.stdout)["submission_id"]
+    folder = tmp_path / "home" / "submissions" / sid
+    saved = copy_reference_bundle(folder / "bundle")
+    # An interrupted intake can leave a temporary receipt beside a valid copy.
+    temporary = folder / ".intake.json.tmp-123"
+    temporary.write_bytes(b'{"submission_id":')
+    manifest = (saved / "submission.json").read_bytes()
+    # Act
+    checked = run("bundle", "validate", str(saved), "--json")
+    retry = run("bundle", "submit", source, "--json")
+    help_text = run("bundle", "validate", "--help")
+    guide = run("skills", "get", "02_quick-start")
+    # Assert
+    warning = "does not check the intake record"
+    assert (
+        checked.exit_code == help_text.exit_code == guide.exit_code == 0
+        and json.loads(checked.stdout)["ok"] is True
+        and json.loads(checked.stdout)["submission_id"] == sid
+        and retry.exit_code == 1
+        and "intake.json" in json.loads(retry.stdout)["error"]
+        and "journal administrator" in json.loads(retry.stdout)["error"]
+        and temporary.read_bytes() == b'{"submission_id":'
+        and (saved / "submission.json").read_bytes() == manifest
+        and not (folder / "intake.json").exists()
+        and warning in " ".join(help_text.stdout.split())
+        and warning in " ".join(guide.stdout.split())
+    )
+
+
+def test_quick_start_validates_checkout_example_without_submitting(run, tmp_path):
+    # Arrange
+    guide = run("skills", "get", "02_quick-start")
+    prefix = "scitex-agentic-journal bundle validate "
+    example = next(
+        line for line in guide.stdout.splitlines() if line.startswith(prefix + "tests/")
+    )
+    path = REFERENCE_BUNDLE.parents[3] / example.removeprefix(prefix)
+    # Act
+    result = run("bundle", "validate", str(path))
+    # Assert
+    assert (
+        path == REFERENCE_BUNDLE
+        and result.exit_code == 0
+        and "BUNDLE VALID" in result.stdout
+        and not (tmp_path / "home" / "submissions").exists()
+    ), result.output
+
+
 def test_bundle_validate_accepts_the_reference_bundle(run):
     # Arrange
     path = str(REFERENCE_BUNDLE)
@@ -528,6 +817,25 @@ def test_admission_show_reports_bad_records(run, tmp_path, content):
         and "admission.json" in error["error"]
         and "admission.json" in plain.output
         and path.read_bytes() == content
+    )
+
+
+def test_admission_lookup_help_distinguishes_reading_from_passing(run):
+    # Arrange
+    guide = run("skills", "get", "04_cli-reference")
+    section = guide.stdout.partition("## Exit codes")[2]
+    # Act
+    shown = run("admission", "show", "--help")
+    evaluated = run("admission", "evaluate", "--help")
+    # Assert
+    assert (
+        guide.exit_code == shown.exit_code == evaluated.exit_code == 0
+        and "exit 1 if not admitted" in " ".join(evaluated.stdout.split())
+        and "Exit 0" in shown.stdout
+        and "admitted" in shown.stdout
+        and "`admission show` exits with code 0" in section
+        and "`admission evaluate` exits with code 1" in section
+        and "`admitted` is `false`" in section
     )
 
 
@@ -658,6 +966,36 @@ def test_preprint_help_separates_preview_and_explicit_confirmation(run):
         refused.exit_code,
         "without --yes" in refused.output,
     ) == (0, True, True, True, True, 1, True)
+
+
+def test_guide_reads_saved_preprint_without_changing_version(run, tmp_path):
+    # Arrange
+    sid = "aj-0123456789abcdef"
+    path = tmp_path / "home" / "submissions" / sid / "preprint.json"
+    path.parent.mkdir(parents=True)
+    record = {
+        "submission_id": sid,
+        "preprint_version": "v1.1.0",
+        "internal_id": "local-example",
+        "doi_status": "unregistered",
+        "peer_reviewed": False,
+    }
+    original = json.dumps(record)
+    path.write_text(original, encoding="utf-8")
+    guide = run("skills", "get", "17_contract-submission")
+    prefix = "scitex-agentic-journal preprint show "
+    line = next(row for row in guide.stdout.splitlines() if row.startswith(prefix))
+    # Act
+    shown = run(*line.replace("ID", sid).split()[1:])
+    changed = run("preprint", "create", sid, "1.1.0", "--dry-run", "--json")
+    # Assert
+    assert (
+        shown.exit_code == 0
+        and json.loads(shown.stdout) == record
+        and changed.exit_code == 1
+        and "already preprint v1.1.0" in json.loads(changed.stdout)["error"]
+        and path.read_text(encoding="utf-8") == original
+    )
 
 
 @pytest.mark.parametrize("command", ["show", "create"])
@@ -807,6 +1145,74 @@ def test_ingest_json_names_invalid_input(
         data["ok"],
         reason in data["error"],
     ) == (code, code, False, True)
+
+
+@pytest.mark.parametrize(
+    "name,heading",
+    [
+        ("submission", "## Bundle"),
+        ("review-report", "### Review report"),
+        ("review-source", "### Review source"),
+    ],
+)
+def test_guide_lists_required_fields_for_each_document(run, name, heading):
+    # Arrange
+    schema = journal_schema(name)
+    required = set(schema["required"])
+    for key in schema["required"]:
+        field = schema["properties"][key]
+        required.update(field.get("items", field).get("required", []))
+    # Act
+    guide = run("skills", "get", "17_contract-submission")
+    section = guide.stdout.partition(heading)[2].split("\n##")[0]
+    # Assert
+    missing = sorted(key for key in required if f"`{key}`" not in section)
+    assert guide.exit_code == 0 and not missing, (name, missing, section)
+
+
+def test_contract_flow_previews_before_saving_and_names_identity_channel(run):
+    # Arrange
+    guide = run("skills", "get", "17_contract-submission")
+    # Act
+    flow = guide.stdout.partition("## Flow")[2].partition("## Bundle")[0]
+    preview = flow.find("preprint create ID v1.1.0 --dry-run --json")
+    save = flow.find("preprint create ID v1.1.0 --yes")
+    ingest = flow.find(
+        "reviews ingest ID report.json source.json --channel self-declared"
+    )
+    # Assert
+    assert (
+        guide.exit_code == 0
+        and "submission_id" in flow
+        and "contacts ORCID" in flow
+        and 0 <= preview < save < ingest
+    ), guide.output
+
+
+def test_ingest_guide_shows_one_channel_per_shell_command(run):
+    # Arrange
+    prefix = "scitex-agentic-journal reviews ingest ID report.json source.json"
+    # Act
+    guide = run("skills", "get", "17_contract-submission")
+    # Assert
+    examples = [line for line in guide.stdout.splitlines() if line.startswith(prefix)]
+    assert examples == [f"{prefix} --channel self-declared"]
+
+
+def test_guide_distinguishes_unverified_citations_and_journal_entries(run):
+    # Arrange
+    command = ("skills", "get", "17_contract-submission")
+    # Act
+    guide = run(*command)
+    section = guide.stdout.partition("### Recorded findings")[2]
+    # Assert
+    assert (
+        guide.exit_code == 0
+        and "no graph" in section
+        and "`unverified_graph_nodes`" in section
+        and "`journal_filled`" in section
+        and "`source.identity`" in section
+    ), guide.output
 
 
 def test_ingest_help_explains_identity_and_preprint_requirements(run):

@@ -1,13 +1,12 @@
 # Examples
 
-Runnable examples for `scitex-agentic-journal`.
+For a new submission, start with the [local validation example](../src/scitex_agentic_journal/_skills/scitex-agentic-journal/02_quick-start.md).
+It checks a sample from the source checkout without submitting it.
 
-The MVP submit → review → decide → publish loop is wired end-to-end:
-each CLI subcommand below executes real code and persists structured
-records under `$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/`. The
-shell scripts in this directory still cover only the two Gate-1
-public-API smokes; the CLI examples below exercise the whole loop
-without a wrapper script.
+The examples below use the legacy `bundle.yaml` workflow. The ORCID
+and repository checks require network access. The Clew example needs
+a prepared project and the Clew CLI. The two shell scripts in this
+directory cover the ORCID and repository checks.
 
 ## Gate-1 ORCID resolvability check (issue #2)
 
@@ -37,85 +36,82 @@ except GateFailure as fail:
 
 ## Gate-1 Clew-DAG verification (issue #4)
 
+This checks only the Clew project in `./paper/`. It does not submit the
+paper. One verified run can pass this check even if other runs are
+unverified.
+
 ```python
 from pathlib import Path
 from scitex_agentic_journal._gate1 import verify_clew_dag, GateFailure
 
 try:
     result = verify_clew_dag(Path("./paper"))
-    print(
-        f"GATE-1 PASS — {result.total_claims} claims; "
-        f"green={list(result.green_claims)}"
-    )
+    print("Verified IDs:", list(result.green_claims))
+    print("Unverified IDs:", list(result.red_claims))
 except GateFailure as fail:
     print(fail)
 ```
 
-## M1 submission orchestrator (issue #5)
+## Submit a legacy bundle
 
-```console
-$ scitex-agentic-journal submit ./paper/
-GATE-1 PASS submission_id=sub_2026_06_13_abc123
+Prepare `./paper/` using the [legacy bundle guide](../src/scitex_agentic_journal/_skills/scitex-agentic-journal/11_submission-bundle.md).
+The command checks the ORCID iD, repository and Clew project. On success
+it saves the result in
+`$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<submission-id>/gate1.json`.
+The default journal home is `~/.scitex/agentic-journal`.
+
+```bash
+scitex-agentic-journal submit ./paper/
 ```
 
-A failing structural check prints one structured line with the
-failure detail and exits non-zero — no Python traceback:
+On success, copy the `sub_` ID from the `GATE-1 PASS` line. Keep the original
+manuscript and Clew folders in place for review.
 
-```console
-$ scitex-agentic-journal submit ./paper-bad-orcid/
-GATE-1 FAIL [orcid]: malformed iD -- "not-an-orcid-id" failed the
-ISO 7064 MOD 11-2 checksum
+If the command fails, read the error on stderr.
+
+- For a manifest error, check `paper/bundle.yaml`. For `GATE-1 FAIL`, check
+  the step named in brackets.
+- For `Could not confirm submission storage`, check free space and write
+  access. [Look for a saved record](../src/scitex_agentic_journal/_skills/scitex-agentic-journal/12_gate1-checks.md#finding-the-saved-record)
+  before retrying. A second submission can create a duplicate.
+
+## See why a placeholder cannot lead to acceptance
+
+Use a fresh test submission. Replace the example ID in both commands
+with the ID from the previous step.
+
+```bash
+scitex-agentic-journal review sub_2026_06_13_abc123
+scitex-agentic-journal decide sub_2026_06_13_abc123
 ```
 
-## M2 reviewer-agent harness (issue #6)
+1. The default `local` adapter writes a placeholder to `review.json`.
+   The output includes `REVIEW DONE` and `adapter=local-deterministic`.
+   The terminal also shows `Test placeholder saved. No AI model ran.`
+   on standard error.
+2. **Expect the second command to exit with code 1.** It reports that
+   a decision needs a real review. It writes no `decision.json`.
 
-```console
-$ scitex-agentic-journal review sub_2026_06_13_abc123
-REVIEW DONE submission_id=sub_2026_06_13_abc123 adapter=local \
-content_hash=sha256:f3b1...
+The example ends here. The legacy rule engine requires a review from
+a live adapter. Its verdict records the rule results. A human editor
+makes the final editorial decision. See [review and decision](../src/scitex_agentic_journal/_skills/scitex-agentic-journal/13_review-and-decision.md).
+
+## Preview a handoff for an already accepted submission
+
+This independent example requires an existing legacy submission with
+a current acceptance decision and a stored persistent identifier.
+Replace `SUBMISSION_ID` with that submission's ID.
+
+```bash
+scitex-agentic-journal publish SUBMISSION_ID --dry-run
 ```
 
-`--adapter local` is the deterministic in-memory adapter that ships in
-this package. It is a placeholder (`adapter_mode: stub`): it exercises the
-pipeline but runs no review, and since 0.2.0 `decide` refuses its records.
-`--adapter qwen` is a NotImplementedError stub until the live endpoint is
-wired.
-
-## M3 editorial decision engine (issue #7)
-
-```console
-$ scitex-agentic-journal decide sub_2026_06_13_abc123
-DECISION submission_id=sub_2026_06_13_abc123 verdict=accept \
-rules_version=v1 content_hash=sha256:5b89...
-```
-
-`decide` needs a real review on record (`adapter_mode: live`); on a
-placeholder review it exits non-zero and explains why. The verdict
-(`accept | revise | reject`) is derived from the
-versioned YAML rules-set at
-`src/scitex_agentic_journal/_decide/rules/v1.yaml`. Every evaluated
-rule contributes a `RuleHit` to the persisted `decision.json`, so
-auditors can verify which rules passed alongside which failed.
-
-## M5 publish hand-off to scitex-live-paper (issue #9)
-
-```console
-$ scitex-agentic-journal publish sub_2026_06_13_abc123 --dry-run
-PLAN submission_id=sub_2026_06_13_abc123 \
-persistent_id=scitex-aj-20260613-sample-paper-a1b2c3 \
-viewer_url=file:///tmp/.../bundle.json
-
-$ scitex-agentic-journal publish sub_2026_06_13_abc123 --yes
-PUBLISHED submission_id=sub_2026_06_13_abc123 \
-viewer_url=file:///tmp/.../bundle.json \
-persistent_id=scitex-aj-20260613-sample-paper-a1b2c3
-```
-
-The default port is `LocalFilesystemLivePaperPort` — it writes the
-Live Paper bundle envelope to `<home>/published/<submission_id>/bundle.json`,
-which is the bundle shape `scitex-live-paper` consumes. Wire a remote
-HTTP / MCP port in production by constructing `LivePaperProxy(port)`
-directly.
+The preview prints `DRY-RUN publish` followed by the bundle details.
+It does not write the handoff file. **Keep `--dry-run` for a preview.**
+Without it, the default port writes
+`$SCITEX_AGENTIC_JOURNAL_HOME/published/<id>/bundle.json` without a
+confirmation prompt, even if you omit `--yes`. This local file does
+not make the paper publicly accessible.
 
 ## CLI smoke
 
