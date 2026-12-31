@@ -134,6 +134,7 @@ class DecisionEngine:
             rule_hits=tuple(hits),
             decided_at=decided_at,
             review_content_hash=_review_content_hash(record),
+            previous_decision_sha256=record.previous_decision_sha256,
         )
 
     # ------------------------------------------------------------------

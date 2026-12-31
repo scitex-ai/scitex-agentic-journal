@@ -13,6 +13,9 @@ from scitex_agentic_journal._publish._accepted import NotAcceptedError, accepted
 from .._pipeline_helpers import SUBMISSION_ID, decided, edit_record, write_gate1
 
 
+_OTHER_ID = "sub_2026_06_13_def456"
+
+
 def test_an_accepted_submission_gives_its_decision(tmp_path: Path) -> None:
     # Arrange
     folder = decided(tmp_path)
@@ -29,6 +32,39 @@ def test_the_record_id_is_the_hash_of_the_decision(tmp_path: Path) -> None:
     decision = accepted_decision(SUBMISSION_ID, folder)
     # Assert
     assert decision.record_id == decision_content_hash(decision.record)
+
+
+@pytest.mark.parametrize(
+    ("outer_id", "inner_id"),
+    [(_OTHER_ID, SUBMISSION_ID), (SUBMISSION_ID, _OTHER_ID), (_OTHER_ID, _OTHER_ID)],
+)
+def test_accepted_decision_checks_submission_ids(tmp_path, outer_id, inner_id):
+    # Arrange
+    folder = decided(tmp_path)
+    path = folder / "decision.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["submission_id"] = outer_id
+    payload["record"]["submission_id"] = inner_id
+    payload["content_hash"] = decision_content_hash(payload["record"])
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    # Act
+    expected = f"expected submission_id {SUBMISSION_ID}"
+    refusal = pytest.raises(NotAcceptedError, match=expected)
+    # Assert
+    with refusal:
+        accepted_decision(SUBMISSION_ID, folder)
+
+
+def test_decision_directory_is_not_a_missing_record(tmp_path: Path) -> None:
+    # Arrange
+    folder = write_gate1(tmp_path)
+    (folder / "decision.json").mkdir()
+    # Act
+    expected = "decision.json is not a regular file"
+    refusal = pytest.raises(NotAcceptedError, match=expected)
+    # Assert
+    with refusal:
+        accepted_decision(SUBMISSION_ID, folder)
 
 
 def test_without_a_decision_it_says_to_decide(tmp_path: Path) -> None:

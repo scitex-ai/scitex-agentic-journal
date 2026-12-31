@@ -17,7 +17,7 @@ import re
 import shutil
 import stat
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -235,6 +235,12 @@ def tidy_record(path: Path, *, legacy: bool = True) -> None:
 
 def resume_copy(source: Path, stage: Path) -> None:
     """Continue only a genuine partial copy. Never remove unknown entries."""
+    if stage.exists() or stage.is_symlink():
+        _check_stage(stage, {p.relative_to(source): p for p in source.rglob("*")})
+    shutil.copytree(source, stage, symlinks=True, dirs_exist_ok=True)
+
+
+def _check_stage(stage: Path, sources: dict[Path, Path | bytes]) -> None:
     problem = RecordError(
         f"Keep {stage} intact and ask the journal administrator to compare it "
         "with the original files before retrying."
@@ -242,7 +248,18 @@ def resume_copy(source: Path, stage: Path) -> None:
     if stage.is_symlink() or (stage.exists() and not stage.is_dir()):
         raise problem
     for entry in stage.rglob("*"):
-        original = source / entry.relative_to(stage)
+        original = sources.get(entry.relative_to(stage))
+        if original is None:
+            raise problem
+        if isinstance(original, bytes):
+            if (
+                entry.is_symlink()
+                or not entry.is_file()
+                or entry.stat().st_nlink != 1
+                or not original.startswith(entry.read_bytes())
+            ):
+                raise problem
+            continue
         if entry.is_symlink() or original.is_symlink():
             raise problem
         if entry.is_dir() and original.is_dir():
@@ -253,7 +270,75 @@ def resume_copy(source: Path, stage: Path) -> None:
             while chunk := partial.read(1 << 20):
                 if full.read(len(chunk)) != chunk:
                     raise problem
-    shutil.copytree(source, stage, symlinks=True, dirs_exist_ok=True)
+
+
+def output_scratch(path: Path) -> Path:
+    """Keep temporary names specific to this output, even in shared folders."""
+    return path.with_name(
+        "journal-output-" + sha256_hex(bytes(path.name, "utf-8")) + ".tmp"
+    )
+
+
+def save_output(
+    path: Path,
+    render: Callable[[], str],
+    *,
+    replace: bool = True,
+    append: bool = False,
+    reuse: bool = False,
+) -> None:
+    """Lock user-selected output without leaving a lock file in the user's folder."""
+    with record_lock(
+        path.parent, unchanged=() if append else (path,), directory_only=True
+    ):
+        scratch = output_scratch(path)
+        if not replace and (path.exists() or path.is_symlink()):
+            if path.is_file() and not path.is_symlink():
+                tidy_record(scratch, legacy=False)
+                if reuse and path.read_bytes() == render().encode("utf-8"):
+                    return
+            raise FileExistsError(
+                f"{path} exists already. Inspect it or choose another destination."
+            )
+        text = render()
+        if append and path.exists():
+            previous = path.read_text(encoding="utf-8")
+            if previous and not previous.endswith("\n"):
+                previous += "\n"
+            text = previous + text
+        write_text_atomic(path, text, replace=replace, scratch=scratch)
+
+
+def export_tree(
+    out: Path, sources: dict[str, Path | bytes], *, empty=(), executable=False
+) -> None:
+    """Publish a private folder under its parent lock, reusing verified prefixes."""
+    stage = out.with_name(
+        ".journal-" + sha256_hex(bytes(out.name, "utf-8")) + ".staging"
+    )
+    expected = {
+        Path(name): path.resolve() if isinstance(path, Path) else path
+        for name, path in sources.items()
+    }
+    directories = {p for name in expected for p in name.parents if p != Path(".")}
+    directories.update(Path(d) for d in empty)
+    _check_stage(stage, {**expected, **{d: out.parent for d in directories}})
+    stage.mkdir(mode=0o700, exist_ok=True)
+    for directory in directories:
+        (stage / directory).mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name, source in expected.items():
+        target = stage / name
+        if isinstance(source, bytes):
+            target.write_bytes(source)
+            target.chmod(0o600)
+        else:
+            shutil.copyfile(source, target)
+            target.chmod(
+                0o700 if executable and source.stat().st_mode & 0o100 else 0o600
+            )
+    if out.exists() or out.is_symlink():
+        raise FileExistsError(f"{out} exists already. Choose another destination.")
+    stage.rename(out)
 
 
 def write_record(

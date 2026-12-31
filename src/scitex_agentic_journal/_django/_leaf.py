@@ -13,20 +13,20 @@ live-paper renderer consumes via its ports contract.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
+from scitex_agentic_journal._records import (
+    RecordError,
+    is_submission_id,
+    journal_home,
+    persistent_id_for,
+)
 from scitex_agentic_journal._submit._ids import validate_submission_id
 
 
 def _submission_home(home: Path | None = None) -> Path:
-    if home is not None:
-        return home
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
+    return journal_home(home)
 
 
 def _safe_read_json(path: Path) -> dict | None:
@@ -34,7 +34,7 @@ def _safe_read_json(path: Path) -> dict | None:
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -59,7 +59,14 @@ def submission_dir(submission_id: str, home: Path | None = None):
         return None
     if candidate.resolve().parent != collection.resolve():
         return None
-    return candidate if candidate.is_dir() else None
+    if not candidate.is_dir():
+        return None
+    # A contract submission creates its directory before committing intake.
+    if is_submission_id(submission_id):
+        intake = _safe_read_json(candidate / "intake.json")
+        if intake is None or intake.get("submission_id") != submission_id:
+            return None
+    return candidate
 
 
 def read_record(submission_id, kind, home=None):
@@ -72,16 +79,26 @@ def read_record(submission_id, kind, home=None):
     )
 
 
-def submission_ids(home: Path | None = None) -> list[str]:
-    """Sorted submission ids present on disk (empty when home missing)."""
-    root = _submission_home(home) / "submissions"
+def _candidate_names(home: Path) -> list[str]:
+    """List names only. Each reader resolves them through submission_dir."""
+    root = home / "submissions"
     if root.is_symlink() or not root.is_dir():
         return []
-    ids: list[str] = []
-    for child in sorted(root.iterdir()):
-        if submission_dir(child.name, home) is not None:
-            ids.append(child.name)
-    return ids
+    return sorted(child.name for child in root.iterdir())
+
+
+def submission_ids(home: Path | None = None) -> list[str]:
+    """Sorted submission ids present on disk (empty when home missing)."""
+    root = _submission_home(home)
+    return [
+        sid for sid in _candidate_names(root) if submission_dir(sid, root) is not None
+    ]
+
+
+def has_submissions(home: Path | None = None) -> bool:
+    """Stop at the first visible submission without loading review records."""
+    root = _submission_home(home)
+    return any(submission_dir(sid, root) is not None for sid in _candidate_names(root))
 
 
 def list_archive(home: Path | None = None) -> dict[str, Any]:
@@ -91,9 +108,8 @@ def list_archive(home: Path | None = None) -> dict[str, Any]:
     renders the wired-but-empty state instead of a misleading table.
     """
     root = _submission_home(home)
-    ids = submission_ids(root)
     items: list[dict[str, Any]] = []
-    for sid in ids:
+    for sid in _candidate_names(root):
         summary = get_submission_summary(sid, home=root)
         if summary is not None:
             items.append(summary)
@@ -110,6 +126,33 @@ def get_submission_summary(
     submission_id: str, home: Path | None = None
 ) -> dict[str, Any] | None:
     """Browse payload for one submission; ``None`` when unknown."""
+    details = submission_details(submission_id, home)
+    return details["selected_submission"] if details else None
+
+
+def _read_persistent_id(directory: Path) -> str | None:
+    """Prefer the wrapped identifier, then the legacy value as in publication."""
+    path = directory / "persistent_id.json"
+    if not path.is_file():
+        return None
+    payload = _safe_read_json(path)
+    if payload is None:
+        return None
+    try:
+        return persistent_id_for(payload, directory.name)
+    except RecordError:
+        return None
+
+
+def _verdict(decision: dict | None) -> str | None:
+    value = _record_block(decision or {}).get("verdict")
+    return value if isinstance(value, str) else None
+
+
+def submission_details(
+    submission_id: str, home: Path | None = None
+) -> dict[str, Any] | None:
+    """Use the same decision for the summary verdict and its reasons."""
     root = _submission_home(home)
     subdir = submission_dir(submission_id, root)
     if subdir is None:
@@ -117,20 +160,7 @@ def get_submission_summary(
     gate1 = _safe_read_json(subdir / "gate1.json")
     review = _safe_read_json(subdir / "review.json")
     decision = _safe_read_json(subdir / "decision.json")
-    pid_doc = _safe_read_json(subdir / "persistent_id.json")
-    persistent_id: str | None = None
-    if pid_doc is not None:
-        block = _record_block(pid_doc)
-        cand = block.get("persistent_id", pid_doc.get("persistent_id"))
-        if isinstance(cand, str) and cand:
-            persistent_id = cand
-    verdict: str | None = None
-    if decision is not None:
-        block = _record_block(decision)
-        v = block.get("verdict")
-        if isinstance(v, str):
-            verdict = v
-    return {
+    summary = {
         "submission_id": submission_id,
         "example": bool(
             (gate1 or {}).get("example") or _record_block(decision or {}).get("example")
@@ -138,15 +168,23 @@ def get_submission_summary(
         "has_gate1": gate1 is not None,
         "has_review": review is not None,
         "has_decision": decision is not None,
-        "verdict": verdict,
-        "persistent_id": persistent_id,
+        "verdict": _verdict(decision),
+        "persistent_id": _read_persistent_id(subdir),
+    }
+    return {
+        "selected_submission": summary,
+        "review": _record_block(review) if review else None,
+        "decision": _record_block(decision) if decision else None,
     }
 
 
-def validator_report(submission_id, home=None):
-    """Expose recorded evidence, never synthetic passing validation checks."""
-    gate = read_record(submission_id, "gate1", home)
-    review = read_record(submission_id, "review", home)
+def validator_report(submission_id, home=None, *, require_submission=False):
+    """Keep the empty legacy report unless the caller needs a missing result."""
+    directory = submission_dir(submission_id, home)
+    if directory is None and require_submission:
+        return None
+    gate = _safe_read_json(directory / "gate1.json") if directory else None
+    review = _safe_read_json(directory / "review.json") if directory else None
     return {
         "submission_id": submission_id,
         "mock": False,
@@ -165,29 +203,20 @@ def validator_mock_report(submission_id, home=None):
 
 def share_record(submission_id: str, home: Path | None = None) -> dict[str, Any] | None:
     """Share payload: persistent id + badge inputs, ``None`` when unknown."""
-    summary = get_submission_summary(submission_id, home=home)
-    if summary is None:
+    directory = submission_dir(submission_id, home)
+    if directory is None:
         return None
+    pid = _read_persistent_id(directory)
     return {
         "submission_id": submission_id,
-        "persistent_id": summary.get("persistent_id"),
-        "verdict": summary.get("verdict"),
-        "share": (
-            {"persistent_id": summary["persistent_id"]}
-            if summary.get("persistent_id")
-            else {"submission_id": submission_id}
-        ),
+        "persistent_id": pid,
+        "verdict": _verdict(_safe_read_json(directory / "decision.json")),
+        "share": {"persistent_id": pid} if pid else {"submission_id": submission_id},
     }
 
 
 def decision_dashboard(home: Path | None = None) -> dict[str, Any]:
-    """Decision-dashboard payload for the Monday demo.
-
-    One row per submission carrying verdict + badge status, plus
-    counts by status. Badge resolution never raises: a submission
-    without mint/review/decision records shows ``stale`` (the
-    live-paper palette for "no recent re-review").
-    """
+    """Count visible submissions by verdict status, including stale verdicts."""
     from scitex_agentic_journal._re_review_badge._types import verdict_to_status
 
     root = _submission_home(home)
@@ -198,11 +227,12 @@ def decision_dashboard(home: Path | None = None) -> dict[str, Any]:
         "contradicted": 0,
         "stale": 0,
     }
-    for sid in submission_ids(root):
-        summary = get_submission_summary(sid, home=root)
-        if summary is None:
+    for sid in _candidate_names(root):
+        directory = submission_dir(sid, root)
+        if directory is None:
             continue
-        verdict = summary.get("verdict")
+        decision = _safe_read_json(directory / "decision.json")
+        verdict = _verdict(decision)
         status = verdict_to_status(verdict)
         counts[status] = counts.get(status, 0) + 1
         rows.append(
@@ -210,9 +240,9 @@ def decision_dashboard(home: Path | None = None) -> dict[str, Any]:
                 "submission_id": sid,
                 "verdict": verdict,
                 "status": status,
-                "has_review": summary.get("has_review"),
-                "has_decision": summary.get("has_decision"),
-                "persistent_id": summary.get("persistent_id"),
+                "has_review": _safe_read_json(directory / "review.json") is not None,
+                "has_decision": decision is not None,
+                "persistent_id": _read_persistent_id(directory),
             }
         )
     if not rows:
@@ -228,23 +258,13 @@ def html_payload(persistent_id: str, home: Path | None = None) -> dict[str, Any]
     local submission mints that id — the SPA then hides the badge per
     the ReReviewBadge contract.
     """
-    root = _submission_home(home)
-    sub_root = root / "submissions"
-    matched: str | None = None
+    from scitex_agentic_journal._re_review_badge._resolver import (
+        _badge_from_submission,
+        _find_submission_for_paper,
+    )
+
+    matched = _find_submission_for_paper(persistent_id, _submission_home(home))
     badge: dict[str, Any] | None = None
-    if sub_root.is_dir():
-        for sid in submission_ids(root):
-            child = submission_dir(sid, root)
-            if child is None:
-                continue
-            pid_doc = _safe_read_json(child / "persistent_id.json")
-            if pid_doc is None:
-                continue
-            block = _record_block(pid_doc)
-            cand = block.get("persistent_id", pid_doc.get("persistent_id"))
-            if cand == persistent_id:
-                matched = child.name
-                break
     if matched is None:
         return {
             "persistent_id": persistent_id,
@@ -252,11 +272,7 @@ def html_payload(persistent_id: str, home: Path | None = None) -> dict[str, Any]
             "renderer": "live-paper-ports",
             "badge": None,
         }
-    from scitex_agentic_journal._re_review_badge._resolver import (
-        resolve_badge_for_paper,
-    )
-
-    resolved = resolve_badge_for_paper(persistent_id, home=root)
+    resolved = _badge_from_submission(matched)
     if resolved is not None:
         badge = {
             "status": resolved.status,
@@ -268,7 +284,7 @@ def html_payload(persistent_id: str, home: Path | None = None) -> dict[str, Any]
     return {
         "persistent_id": persistent_id,
         "found": True,
-        "submission_id": matched,
+        "submission_id": matched.name,
         "renderer": "live-paper-ports",
         "badge": badge,
     }

@@ -24,6 +24,35 @@ def _pid() -> PersistentId:
     )
 
 
+def test_publish_relative_home_returns_absolute_receipt(tmp_path: Path, process):
+    # Arrange
+    process.chdir(tmp_path)
+    sid = "sub_2026_06_13_abc123"
+    # Act
+    saved = persist_persistent_id(sid, _pid(), home=Path("home"), now=_FIXED_TIME)
+    process.chdir(tmp_path / "home")
+    # Assert
+    assert saved.record_path.is_absolute() and saved.record_path.is_file()
+
+
+def test_identifier_replacement_preserves_open_reader(tmp_path: Path) -> None:
+    # Arrange
+    sid = "sub_2026_06_13_abc123"
+    pid = _pid()
+    path = persist_persistent_id(sid, pid, home=tmp_path, now=_FIXED_TIME).record_path
+    later = _FIXED_TIME.replace(minute=1)
+    # Act
+    with path.open(encoding="utf-8") as reader:
+        persist_persistent_id(sid, pid, home=tmp_path, now=later)
+        previous = json.load(reader)
+    current = json.loads(path.read_text(encoding="utf-8"))
+    # Assert
+    assert (previous["written_at_utc"], current["written_at_utc"]) == (
+        _FIXED_TIME.isoformat(),
+        later.isoformat(),
+    )
+
+
 def test_persist_persistent_id_returns_persisted_instance(tmp_path: Path) -> None:
     # Arrange
     submission_id = "sub_2026_06_13_abc123"

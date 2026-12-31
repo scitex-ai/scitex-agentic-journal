@@ -19,11 +19,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from scitex_agentic_journal._records import (
+    journal_home,
+    record_lock,
+    tidy_record,
+    write_text_atomic,
+)
 from scitex_agentic_journal._review._types import ReviewRecord
 
 REVIEW_RECORD_FILENAME = "review.json"
@@ -49,14 +54,6 @@ class PersistedReview:
     submission_id: str
     record_path: Path
     content_hash: str
-
-
-def _submission_home() -> Path:
-    """Mirror `_submit._persist._submission_home` so the layout matches."""
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
 
 
 def _serialise_for_hash(record: ReviewRecord) -> str:
@@ -106,6 +103,9 @@ def persist_review(
 ) -> PersistedReview:
     """Write ``review.json`` next to the M1 ``gate1.json`` for this submission.
 
+    A stub raises FileExistsError if a record already exists. It cannot
+    replace a review, even when two writers reach the same path together.
+
     Parameters
     ----------
     record :
@@ -124,7 +124,7 @@ def persist_review(
         Receipt with the submission id, on-disk record path, and
         the canonical content hash.
     """
-    root = home if home is not None else _submission_home()
+    root = journal_home(home).absolute()
     submission_dir = root / "submissions" / record.submission_id
     submission_dir.mkdir(parents=True, exist_ok=True)
     record_path = submission_dir / REVIEW_RECORD_FILENAME
@@ -139,9 +139,24 @@ def persist_review(
         "written_at_utc": written_at,
         "record": _record_to_jsonable(record),
     }
-    record_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
-    )
+    with record_lock(
+        submission_dir, unchanged=(record_path, submission_dir / "gate1.json")
+    ):
+        try:
+            write_text_atomic(
+                record_path,
+                json.dumps(payload, indent=2, sort_keys=True),
+                replace=record.adapter_mode != "stub",
+            )
+        except FileExistsError as exc:
+            if (
+                record.adapter_mode == "stub"
+                and record_path.is_file()
+                and not record_path.is_symlink()
+            ):
+                tidy_record(record_path)
+                exc.strerror = "Review already exists. Inspect the existing review before retrying."
+            raise
     return PersistedReview(
         submission_id=record.submission_id,
         record_path=record_path,

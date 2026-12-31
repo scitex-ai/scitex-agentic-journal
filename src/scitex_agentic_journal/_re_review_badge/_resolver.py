@@ -21,8 +21,6 @@ one tiny directory scan.
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 
 from scitex_agentic_journal._re_review_badge._types import (
@@ -38,61 +36,26 @@ BADGE_REVIEWER_PREFIX = "agentic-journal"
 
 
 def _submission_home() -> Path:
-    """Mirror the resolution in ``_submit._persist`` / ``_review._persist``."""
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
+    from scitex_agentic_journal._records import journal_home
 
-
-def _safe_read_json(path: Path) -> dict | None:
-    """Read JSON, returning ``None`` on any failure shape.
-
-    The resolver is called from the hub's request path; a malformed
-    record on disk must never crash the page render. Empty / missing /
-    invalid → no badge.
-    """
-    if path.is_symlink():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return payload if isinstance(payload, dict) else None
+    return journal_home()
 
 
 def _find_submission_for_paper(paper_persistent_id: str, home: Path) -> Path | None:
-    """Return the ``submissions/<id>/`` dir whose
-    ``persistent_id.json.record.persistent_id`` matches.
+    """Find the first matching submission visible in the local archive."""
+    from scitex_agentic_journal._django._leaf import (
+        _candidate_names,
+        _read_persistent_id,
+        submission_dir,
+    )
 
-    ``None`` if no submission matches, the home is missing, or any
-    persistent_id.json is unreadable. Scan is non-recursive past the
-    ``submissions/`` parent.
-    """
-    submissions_root = home / "submissions"
-    if submissions_root.is_symlink() or not submissions_root.is_dir():
-        return None
-    for submission_dir in sorted(submissions_root.iterdir()):
-        if submission_dir.is_symlink() or not submission_dir.is_dir():
+    for sid in _candidate_names(home):
+        directory = submission_dir(sid, home)
+        if directory is None:
             continue
-        pid_path = submission_dir / "persistent_id.json"
-        if not pid_path.is_file():
-            continue
-        payload = _safe_read_json(pid_path)
-        if payload is None:
-            continue
-        # The M4 persister wraps the record under ``record``; also
-        # accept top-level for back-compat with hand-written records.
-        record = (
-            payload.get("record") if isinstance(payload.get("record"), dict) else None
-        )
-        candidate = None
-        if record is not None:
-            candidate = record.get("persistent_id")
-        if not isinstance(candidate, str) or not candidate:
-            candidate = payload.get("persistent_id")
-        if isinstance(candidate, str) and candidate == paper_persistent_id:
-            return submission_dir
+        candidate = _read_persistent_id(directory)
+        if candidate is not None and candidate == paper_persistent_id:
+            return directory
     return None
 
 
@@ -178,6 +141,15 @@ def resolve_badge_for_paper(
     submission_dir = _find_submission_for_paper(paper_persistent_id, root)
     if submission_dir is None:
         return None
+
+    return _badge_from_submission(submission_dir, log_url=log_url)
+
+
+def _badge_from_submission(
+    submission_dir: Path, *, log_url: str | None = None
+) -> ReReviewBadge | None:
+    """Read the badge from the same archive entry selected for the paper."""
+    from scitex_agentic_journal._django._leaf import _safe_read_json
 
     decision_payload = _safe_read_json(submission_dir / "decision.json")
     if decision_payload is None:

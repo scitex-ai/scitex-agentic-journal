@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import pytest
 from click.testing import CliRunner
@@ -760,6 +761,158 @@ def test_preprint_create_refuses_an_unadmitted_submission(run):
     result = run("preprint", "create", sid, "v1.0.0", "--yes")
     # Assert
     assert "no admission record" in result.output
+
+
+@pytest.mark.parametrize(
+    ("bad_file", "content", "code", "reason"),
+    [
+        ("report.json", None, 2, "report.json"),
+        ("source.json", None, 2, "source.json"),
+        ("report.json", b"{", 1, "report.json"),
+        ("source.json", b"{", 1, "source.json"),
+        ("source.json", bytes([255]), 1, "source.json"),
+        pytest.param(
+            "report.json",
+            b"9" * 5000,
+            1,
+            "report.json",
+            id="integer-limit",
+            marks=pytest.mark.skipif(
+                not 0 < getattr(sys, "get_int_max_str_digits", lambda: 0)() < 5000,
+                reason="the interpreter accepts 5000-digit integers",
+            ),
+        ),
+        ("report.json", b"{}", 1, "review rejected"),
+    ],
+)
+def test_ingest_json_names_invalid_input(
+    run, tmp_path, bad_file, content, code, reason
+):
+    # Arrange
+    report, source = tmp_path / "report.json", tmp_path / "source.json"
+    for path in (report, source):
+        if path.name != bad_file:
+            path.write_bytes(b"{}")
+        elif content is not None:
+            path.write_bytes(content)
+    # Act
+    result = run(
+        "reviews", "ingest", "aj-0123456789abcdef", str(report), str(source), "--json"
+    )
+    # Assert
+    data = json.loads(result.output)
+    assert (
+        result.exit_code,
+        data["exit_code"],
+        data["ok"],
+        reason in data["error"],
+    ) == (code, code, False, True)
+
+
+def test_ingest_help_explains_identity_and_preprint_requirements(run):
+    # Arrange
+    command = ("reviews", "ingest", "--help")
+    # Act
+    result = run(*command)
+    # Assert
+    help_text = " ".join(result.output.split())
+    assert (
+        result.exit_code,
+        "saved preprint" in help_text,
+        "Neither channel verifies identity" in help_text,
+        "report.json source.json --channel self-declared" in help_text,
+        "default: operator-cli" in help_text,
+    ) == (0, True, True, True, True)
+
+
+@pytest.mark.parametrize("args", [("--", "--json"), ("--channel", "--json")])
+def test_ingest_literal_json_is_not_a_flag(run, args):
+    # Arrange
+    sid = "aj-0123456789abcdef"
+    # Act
+    result = run("reviews", "ingest", sid, *args)
+    # Assert
+    assert (result.exit_code, "Usage:" in result.output) == (2, True)
+
+
+@pytest.mark.parametrize(
+    ("sid", "reason"),
+    [("invalid", "invalid submission id"), ("aj-0123456789abcdef", "record not found")],
+)
+def test_reviews_list_rejects_unknown_submissions(run, sid, reason):
+    # Arrange
+    args = ("reviews", "list", sid)
+    # Act
+    result = run(*args, "--json")
+    plain = run(*args)
+    # Assert
+    data = json.loads(result.output)
+    assert (
+        result.exit_code,
+        data["exit_code"],
+        data["ok"],
+        reason in data["error"],
+        plain.exit_code,
+        reason in plain.output,
+    ) == (1, 1, False, True, 1, True)
+
+
+@pytest.mark.parametrize("content", [b"{", b"{}", bytes([255])])
+def test_reviews_list_reports_unreadable_records(run, tmp_path, content):
+    # Arrange
+    receipt = run("bundle", "submit", str(REFERENCE_BUNDLE), "--json")
+    sid = json.loads(receipt.output)["submission_id"]
+    folder = tmp_path / "home" / "submissions" / sid / "reviews"
+    folder.mkdir(exist_ok=True)
+    (folder / "rv-example.json").write_bytes(content)
+    # Act
+    result = run("reviews", "list", sid, "--json")
+    # Assert
+    data = json.loads(result.output)
+    assert (result.exit_code, data["exit_code"], data["ok"], bool(data["error"])) == (
+        1,
+        1,
+        False,
+        True,
+    )
+
+
+@pytest.mark.parametrize("field", ["submission_id", "review_id"])
+@pytest.mark.parametrize("value", [None, "different"])
+def test_reviews_list_checks_saved_review_ids(run, tmp_path, field, value):
+    # Arrange
+    receipt = run("bundle", "submit", str(REFERENCE_BUNDLE), "--json")
+    sid = json.loads(receipt.stdout)["submission_id"]
+    folder = tmp_path / "home" / "submissions" / sid / "reviews"
+    folder.mkdir()
+    path = folder / "rv-0123456789ab.json"
+    record = {
+        "submission_id": sid,
+        "review_id": path.stem,
+        "reviewer_pseudonym": "r1",
+        "round": 1,
+        "source": {"kind": "external-service"},
+        "recommendation": "major-revision",
+        "summary": "Synthetic review text",
+    }
+    args = ("reviews", "list", sid, "--json")
+    path.write_text(json.dumps(record), encoding="utf-8")
+    valid = run(*args)
+    original = json.dumps({**record, field: value}).encode()
+    path.write_bytes(original)
+    # Act
+    result = run(*args)
+    # Assert
+    error = json.loads(result.stdout)
+    assert (
+        valid.exit_code == 0
+        and json.loads(valid.stdout) == [record]
+        and result.exit_code == error["exit_code"] == 1
+        and error["ok"] is False
+        and field in error["error"]
+        and record["summary"] not in result.stdout
+        and path.read_bytes() == original
+    ), result.output
 
 
 def test_reviews_list_is_empty_before_any_review(run):

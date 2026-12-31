@@ -12,22 +12,19 @@ the consumer module, not the producer.
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 
+from scitex_agentic_journal._records import (
+    RecordError,
+    RecordNotFoundError,
+    journal_home,
+    read_submission_record,
+)
 from scitex_agentic_journal._review._types import SubmissionInputs
 
 
 class ReviewLoadError(Exception):
     """Persisted Gate-1 record is missing, unparseable, or shape-broken."""
-
-
-def _submission_home() -> Path:
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
 
 
 def load_submission_inputs(
@@ -52,47 +49,40 @@ def load_submission_inputs(
         - ``gate1.json`` is missing.
         - JSON is malformed or lacks the expected keys.
     """
-    root = home if home is not None else _submission_home()
+    root = journal_home(home)
     submission_dir = root / "submissions" / submission_id
-    if not submission_dir.is_dir():
-        raise ReviewLoadError(
-            f"no persisted submission at {submission_dir} — run "
-            "`scitex-agentic-journal submit` first."
-        )
     gate1_path = submission_dir / "gate1.json"
-    if not gate1_path.is_file():
+    try:
+        payload = read_submission_record(gate1_path, submission_id)
+    except RecordNotFoundError as e:
+        if not submission_dir.is_dir():
+            raise ReviewLoadError(
+                f"no persisted submission at {submission_dir}. "
+                "Check the submission ID and SCITEX_AGENTIC_JOURNAL_HOME."
+            ) from e
         raise ReviewLoadError(
             f"submission {submission_id} is missing its gate1.json "
-            f"({gate1_path}) — re-run `scitex-agentic-journal submit`."
-        )
-    try:
-        payload = json.loads(gate1_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        raise ReviewLoadError(
-            f"gate1.json at {gate1_path} is not valid JSON: {e}"
+            f"({gate1_path}). Check the original submission record."
         ) from e
-    if not isinstance(payload, dict):
-        raise ReviewLoadError(
-            f"gate1.json at {gate1_path} root is not a JSON object."
-        )
+    except RecordError as e:
+        raise ReviewLoadError(str(e)) from e
     submission_block = payload.get("submission")
     clew = payload.get("clew_verification")
     if not isinstance(submission_block, dict) or not isinstance(clew, dict):
         raise ReviewLoadError(
             f"gate1.json at {gate1_path} is missing 'submission' or "
-            "'clew_verification' blocks — it was not produced by the "
-            "M1 orchestrator."
+            "'clew_verification'. Check the original submission record."
         )
-    required_submission_keys = ("bundle_dir", "orcid_id", "code_repo_url")
-    for key in required_submission_keys:
-        if key not in submission_block:
-            raise ReviewLoadError(
-                f"gate1.json submission block missing required key {key!r}."
-            )
+    if payload.get("gate") != "gate1" or payload.get("verdict") != "pass":
+        raise ReviewLoadError(f"{gate1_path} is not a passing Gate-1 record.")
+    for key in ("bundle_dir", "orcid_id", "code_repo_url", "clew_project_dir"):
+        if key == "clew_project_dir" and key not in submission_block:
+            continue
+        value = submission_block.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ReviewLoadError(f"{gate1_path} needs a non-empty submission.{key}.")
     bundle_dir = Path(submission_block["bundle_dir"])
-    clew_project_dir = Path(
-        submission_block.get("clew_project_dir") or bundle_dir
-    )
+    clew_project_dir = Path(submission_block.get("clew_project_dir", bundle_dir))
     return SubmissionInputs(
         submission_id=submission_id,
         manuscript_dir=bundle_dir,

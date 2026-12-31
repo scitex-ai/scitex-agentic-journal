@@ -11,6 +11,7 @@ from scitex_agentic_journal._decide import (
     DecisionEngine,
     DecisionRecord,
     PersistedDecision,
+    load_review_record,
     persist_decision,
 )
 from scitex_agentic_journal._decide._persist import DECISION_RECORD_FILENAME
@@ -26,6 +27,56 @@ def _decision(home: Path) -> DecisionRecord:
     write_gate1(home)
     persist_review(live_review(), home=home, now=_FIXED_TIME)
     return DecisionEngine().decide(live_review(), now=_FIXED_TIME)
+
+
+def test_decision_survives_process_death(tmp_path, interrupt_save):
+    # Arrange
+    record = _decision(tmp_path)
+    folder = tmp_path / "submissions" / record.submission_id
+    path = folder / DECISION_RECORD_FILENAME
+
+    def save():
+        return persist_decision(record, home=tmp_path, now=_FIXED_TIME)
+
+    interrupt_save(path, save)
+    # Act
+    receipt = save()
+    # Assert
+    assert (
+        receipt.record_path == path
+        and json.loads(path.read_text())["content_hash"] == receipt.content_hash
+        and not list(folder.glob(".decision-*"))
+    )
+
+
+def test_decide_relative_home_returns_absolute_receipt(tmp_path: Path, process):
+    # Arrange
+    process.chdir(tmp_path)
+    record = _decision(tmp_path / "home")
+    # Act
+    saved = persist_decision(record, home=Path("home"), now=_FIXED_TIME)
+    process.chdir(tmp_path / "home")
+    # Assert
+    assert saved.record_path.is_absolute() and saved.record_path.is_file()
+
+
+def test_decision_replacement_keeps_open_readers_on_previous_record(tmp_path: Path):
+    # Arrange
+    record = _decision(tmp_path)
+    path = persist_decision(record, home=tmp_path, now=_FIXED_TIME).record_path
+    later = _FIXED_TIME.replace(minute=1)
+    # Act
+    with path.open(encoding="utf-8") as reader:
+        current = load_review_record(record.submission_id, home=tmp_path)
+        replacement = DecisionEngine().decide(current, now=later)
+        persist_decision(replacement, home=tmp_path, now=later)
+        previous = json.load(reader)
+    current = json.loads(path.read_text(encoding="utf-8"))
+    # Assert
+    assert (previous["written_at_utc"], current["written_at_utc"]) == (
+        _FIXED_TIME.isoformat(),
+        later.isoformat(),
+    )
 
 
 def test_persist_decision_returns_persisted_decision_instance(tmp_path: Path) -> None:

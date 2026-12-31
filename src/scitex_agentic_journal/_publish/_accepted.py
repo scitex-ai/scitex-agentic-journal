@@ -15,7 +15,11 @@ from scitex_agentic_journal._decide._persist import (
     DECISION_RECORD_FILENAME,
     decision_content_hash,
 )
-from scitex_agentic_journal._records import RecordError, read_record
+from scitex_agentic_journal._records import (
+    RecordError,
+    RecordNotFoundError,
+    read_record,
+)
 
 
 class NotAcceptedError(Exception):
@@ -37,13 +41,13 @@ def accepted_decision(submission_id: str, submission_dir: Path) -> AcceptedDecis
     """The decision that accepts ``submission_id``; else :class:`NotAcceptedError`."""
     path = submission_dir / DECISION_RECORD_FILENAME
     command = f"`scitex-agentic-journal decide {submission_id}`"
-    if not path.is_file():
+    try:
+        payload = read_record(path)
+    except RecordNotFoundError as e:
         raise NotAcceptedError(
             f"submission {submission_id} is missing its {DECISION_RECORD_FILENAME} "
             f"({path}); run {command} first."
-        )
-    try:
-        payload = read_record(path)
+        ) from e
     except RecordError as e:
         raise NotAcceptedError(f"{e}; run {command} again.") from e
     record_id = payload.get("content_hash")
@@ -68,6 +72,11 @@ def accepted_decision(submission_id: str, submission_dir: Path) -> AcceptedDecis
     if decision_content_hash(record) != record_id:
         raise NotAcceptedError(
             f"the decision record changed after it was written; run {command} again."
+        )
+    if any(block.get("submission_id") != submission_id for block in (payload, record)):
+        raise NotAcceptedError(
+            f"invalid {path}: expected submission_id {submission_id} in both "
+            "the decision file and its record. Check the original decision."
         )
     return AcceptedDecision(record_id=record_id, record=record)
 

@@ -57,6 +57,45 @@ def _write_gate1(
     return submission_dir
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("bundle_dir", None),
+        ("bundle_dir", " "),
+        ("clew_project_dir", ["project"]),
+        ("orcid_id", 123),
+        ("code_repo_url", ""),
+    ],
+)
+def test_invalid_gate1_field_names_the_problem(tmp_path, field, value):
+    # Arrange
+    folder = _write_gate1(tmp_path)
+    path = folder / "gate1.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["submission"][field] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    # Act
+    expected_error = pytest.raises(ReviewLoadError, match=f"gate1.json.*{field}")
+    # Assert
+    with expected_error:
+        load_submission_inputs(folder.name, home=tmp_path)
+
+
+@pytest.mark.parametrize("field", ["gate", "verdict"])
+def test_review_requires_a_passing_gate1_record(tmp_path, field):
+    # Arrange
+    folder = _write_gate1(tmp_path)
+    path = folder / "gate1.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload[field] = "other"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    # Act
+    expected_error = pytest.raises(ReviewLoadError, match="passing Gate-1")
+    # Assert
+    with expected_error:
+        load_submission_inputs(folder.name, home=tmp_path)
+
+
 def test_load_submission_inputs_returns_submission_inputs_instance(
     tmp_path: Path,
 ) -> None:

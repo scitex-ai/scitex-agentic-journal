@@ -18,6 +18,7 @@ from typing import Final
 
 from django.http import HttpRequest, JsonResponse
 
+from .._records import RecordError
 from ._request_home import journal_request, request_home
 
 PENDING_HANDLERS: Final[tuple[str, ...]] = (
@@ -78,7 +79,7 @@ def load_example(request: HttpRequest) -> JsonResponse:
         except UploadConflict:
             return _reject("Journal storage is unavailable.", 503)
         receipt = _examples.load_example_project(home=request_home(request))
-    except _examples.ExampleConflict:
+    except (_examples.ExampleConflict, RecordError):
         return _reject(
             "Existing example content was preserved; loading was refused.", 409
         )
@@ -318,9 +319,9 @@ def submit(request: HttpRequest) -> JsonResponse:
             persisted = persist_uploaded_verdict(
                 verdict, home=home, fingerprint=fingerprint
             )
-        except UploadConflict:
+        except (UploadConflict, RecordError):
             return _reject(
-                "Submission persistence conflicted; no record was overwritten.", 409
+                "Submission persistence conflicted; no record was overwritten. Check the saved submission before retrying.", 409
             )
         return JsonResponse(
             {"ok": True, "submission_id": persisted.submission_id},

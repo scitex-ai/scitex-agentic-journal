@@ -26,6 +26,14 @@ from typing import Iterable
 
 import click
 
+from scitex_agentic_journal._records import (
+    output_scratch,
+    record_lock,
+    record_temporaries,
+    tidy_record,
+    write_text_atomic,
+)
+
 _OWN_PACKAGE = "scitex_agentic_journal"
 _BUNDLE_RELATIVE = ("_skills", "scitex-agentic-journal")
 
@@ -71,21 +79,52 @@ def _resolve_install_destination(explicit: str | None) -> Path:
     return Path.home() / ".claude" / "skills" / "scitex-agentic-journal"
 
 
-def _copy_bundle_to(destination: Path, leaves: Iterable[str]) -> int:
-    """Copy each leaf from the importlib-resources bundle to ``destination``.
-
-    Returns the number of leaves written. Uses :mod:`shutil` via the
-    text round-trip so the on-disk encoding is deterministic UTF-8
-    regardless of the source distribution's filesystem origin.
-    """
+def _needs_confirmation(destination: Path, leaves: Iterable[str]) -> bool:
+    """Only resume a directory of matching guides and their temporary files."""
+    if not destination.exists():
+        return False
+    remaining = set(destination.iterdir())
     root = _skills_bundle_files()
-    destination.mkdir(parents=True, exist_ok=True)
-    count = 0
-    for leaf in leaves:
-        source_text = (root / leaf).read_text(encoding="utf-8")
-        (destination / leaf).write_text(source_text, encoding="utf-8")
-        count += 1
-    return count
+    for name in leaves:
+        path = destination / name
+        if path in remaining:
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or path.read_bytes() != (root / name).read_bytes()
+            ):
+                return True
+            remaining.remove(path)
+        remaining.difference_update(record_temporaries(output_scratch(path)))
+    return bool(remaining)
+
+
+def _copy_bundle_to(
+    destination: Path, leaves: Iterable[str], *, overwrite: bool = False
+) -> int:
+    """Serialize the whole install. Keep already installed matching guides."""
+    names = tuple(leaves)
+    root = _skills_bundle_files()
+    paths = tuple(destination / name for name in names)
+    with record_lock(destination, directory_only=True, unchanged=paths):
+        if not overwrite and _needs_confirmation(destination, names):
+            raise click.ClickException(
+                f"destination {destination} is not empty. Inspect it before using "
+                "`--force` or `--yes` to replace matching files and preserve unrelated files."
+            )
+        for path in paths:
+            if path.is_dir() or path.is_symlink():
+                raise click.ClickException(
+                    f"Cannot install {path.name}. Choose another directory with --dest."
+                )
+        for path in paths:
+            source = (root / path.name).read_text(encoding="utf-8")
+            scratch = output_scratch(path)
+            if path.is_file() and path.read_bytes() == source.encode("utf-8"):
+                tidy_record(scratch, legacy=False)
+                continue
+            write_text_atomic(path, source, scratch=scratch)
+    return len(names)
 
 
 def register_skills_commands(main_group: click.Group) -> None:
@@ -252,8 +291,7 @@ def register_skills_commands(main_group: click.Group) -> None:
             leaves = _skills_bundle_leaves()
         except (ModuleNotFoundError, FileNotFoundError) as exc:
             raise click.ClickException(
-                f"scitex-agentic-journal skills bundle not importable "
-                f"({exc!r})."
+                f"scitex-agentic-journal skills bundle not importable ({exc!r})."
             ) from exc
 
         if dry_run:
@@ -262,16 +300,7 @@ def register_skills_commands(main_group: click.Group) -> None:
                 click.echo(f"would copy: {leaf} -> {destination / leaf}")
             return
 
-        if destination.exists() and any(destination.iterdir()):
-            if not force and not assume_yes:
-                raise click.ClickException(
-                    f"destination {destination} is not empty — pass "
-                    "`--force` (overwrite skill leaves only, preserve "
-                    "unrelated files) or `--yes/-y` to acknowledge "
-                    "and proceed."
-                )
-
-        count = _copy_bundle_to(destination, leaves)
+        count = _copy_bundle_to(destination, leaves, overwrite=force or assume_yes)
         click.echo(f"installed {count} skill leaf/leaves to {destination}")
 
 
