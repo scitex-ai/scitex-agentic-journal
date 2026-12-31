@@ -114,10 +114,10 @@ scitex-agentic-journal = "scitex_agentic_journal"
 scitex-agentic-journal = "scitex_agentic_journal._cli:main"
 
 [project.urls]
-Homepage = "https://github.com/ywatanabe1989/scitex-agentic-journal"
-Repository = "https://github.com/ywatanabe1989/scitex-agentic-journal"
-Issues = "https://github.com/ywatanabe1989/scitex-agentic-journal/issues"
-Changelog = "https://github.com/ywatanabe1989/scitex-agentic-journal/blob/develop/CHANGELOG.md"
+Homepage = "https://github.com/scitex-ai/scitex-agentic-journal"
+Repository = "https://github.com/scitex-ai/scitex-agentic-journal"
+Issues = "https://github.com/scitex-ai/scitex-agentic-journal/issues"
+Changelog = "https://github.com/scitex-ai/scitex-agentic-journal/blob/develop/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

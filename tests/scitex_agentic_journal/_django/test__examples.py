@@ -194,6 +194,31 @@ def test_default_bundle_dir_falls_back_to_home_proj(tmp_path: Path) -> None:
     assert found == bundle
 
 
+def test_unconfigured_examples_use_only_home_and_mount(tmp_path, process):
+    # Arrange
+    process.environ["HOME"] = str(tmp_path)
+    process.environ.pop(_examples.EXAMPLE_BUNDLE_ENV, None)
+    process.environ.pop("SCITEX_FLEET_HOME", None)
+    # Act
+    candidates = _examples._candidate_bundle_dirs()
+    # Assert
+    assert candidates == [
+        tmp_path / "proj" / _examples.EXAMPLE_SUBMISSION_ID,
+        Path("/") / _examples.EXAMPLE_SUBMISSION_ID,
+    ]
+
+
+def test_configured_shared_home_is_checked_last(tmp_path, process):
+    # Arrange
+    process.environ["HOME"] = str(tmp_path)
+    shared = tmp_path / "shared"
+    process.environ["SCITEX_FLEET_HOME"] = str(shared)
+    # Act
+    candidates = _examples._candidate_bundle_dirs()
+    # Assert
+    assert candidates[-1] == shared / "proj" / _examples.EXAMPLE_SUBMISSION_ID
+
+
 def test_candidate_dirs_include_container_mount_point() -> None:
     # Arrange
     # Act

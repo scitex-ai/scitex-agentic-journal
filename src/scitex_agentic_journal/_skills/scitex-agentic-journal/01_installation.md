@@ -43,7 +43,7 @@ python -m pip install 'scitex-agentic-journal[all]'   # everything above
 ## From source (contributors)
 
 ```bash
-git clone https://github.com/ywatanabe1989/scitex-agentic-journal.git
+git clone https://github.com/scitex-ai/scitex-agentic-journal.git
 cd scitex-agentic-journal
 python -m pip install -e '.[dev]'
 python -m pytest tests/

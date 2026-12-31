@@ -79,27 +79,8 @@ class ExampleUnavailable(FileNotFoundError):
     """The example bundle is not installed where the loader looked."""
 
 
-#: Operator's user-space checkout on compute-03 — the documented fleet
-#: location of the shared example project. Last resort only: the env
-#: var wins, then the process home. ``$SCITEX_FLEET_HOME`` (default
-#: ``/home/ywatanabe``) keeps the fallback testable off-fleet.
-#: Graceful 404 everywhere else.
-def _fleet_fallback_bundle_dir() -> Path:
-    return (
-        Path(os.environ.get("SCITEX_FLEET_HOME", "/home/ywatanabe"))
-        / "proj"
-        / EXAMPLE_SUBMISSION_ID
-    )
-
-
 def _candidate_bundle_dirs() -> list[Path]:
-    """Where the example project may live, in priority order.
-
-    ``/example-project-mnist`` is the intended dev-service container
-    path (read-only mount to be added in hub ``docker_dev``, the
-    ``paper-scitex-clew`` precedent); the env var and process home
-    cover standalone runs, and the fleet fallback covers compute-03.
-    """
+    """Check an explicit path, the current home, a mount and an optional shared home."""
     candidates = []
     explicit = os.environ.get(EXAMPLE_BUNDLE_ENV)
     if explicit:
@@ -108,9 +89,11 @@ def _candidate_bundle_dirs() -> list[Path]:
     container = Path("/") / EXAMPLE_SUBMISSION_ID
     if container not in candidates:
         candidates.append(container)
-    fallback = _fleet_fallback_bundle_dir()
-    if fallback not in candidates:
-        candidates.append(fallback)
+    shared_home = os.environ.get("SCITEX_FLEET_HOME")
+    if shared_home:
+        fallback = Path(shared_home).expanduser() / "proj" / EXAMPLE_SUBMISSION_ID
+        if fallback not in candidates:
+            candidates.append(fallback)
     return candidates
 
 
