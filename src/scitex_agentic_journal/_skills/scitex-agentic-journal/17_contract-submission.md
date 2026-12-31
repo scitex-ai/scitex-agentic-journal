@@ -12,13 +12,24 @@ It sits **alongside** the legacy `submit/review/decide` intake.
 
 ## Flow
 
-```
-bundle seal DIR  →  bundle validate DIR  →  bundle submit DIR  →  admission evaluate ID  →  preprint create ID vX.Y.Z --yes  →  reviews ingest ID report.json source.json
-```
+Start with a folder containing the manifest and files described below.
+Replace `DIR` with that folder. Run each step only if the last one succeeded.
 
-Every command takes `--json`. Records go to
-`$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<aj-id>/` (default
-`~/.scitex/agentic-journal`).
+1. Run `bundle seal DIR` to update the manifest, then `bundle validate DIR`.
+2. Run `bundle submit DIR --json` to save the submission locally. Use the
+   returned `submission_id` in place of `ID` throughout the remaining steps.
+3. Run `admission evaluate ID`. This contacts ORCID and fetches the
+   repository. Continue only if the submission was admitted.
+4. Preview with `preprint create ID v1.1.0 --dry-run --json`. Check the
+   version and record before saving with `preprint create ID v1.1.0 --yes`.
+5. If the reviewer supplied their own identity, use
+   `reviews ingest ID report.json source.json --channel self-declared`.
+   See the review section below for the two input files.
+
+Prefix each command with `scitex-agentic-journal`. All commands above
+accept `--json`. The journal stores records under
+`$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<aj-id>/`. The default home is
+`~/.scitex/agentic-journal`.
 
 ## Bundle
 
@@ -31,94 +42,155 @@ submission/
 └── references.bib
 ```
 
-`submission.json` lists **every** file with `sha256:<hex>`. It also declares:
+Start with a `submission.json` manifest in the bundle root. Run
+`bundle seal DIR` to replace its `files` map with a `sha256:<hex>` entry
+for each regular file except the root `submission.json` itself. Paths are
+relative to the bundle root. After editing a file, seal again and run
+`bundle validate DIR`.
 
-- `submitter_orcid` and `authors`;
-- `repository{url, commit}`;
-- `licence{manuscript, code}`;
-- `data[]` (public only in v1);
-- `produced_by[]`, the humans and agents who made the work, none of whom may
-  review it;
-- `main_claims[]`;
-- `contracts`, and optionally `conversion` and `supersedes`.
+Include these fields in addition to `files`:
+
+- Set `schema` to `scitex-agentic-journal.submission` and
+  `schema_version` to a string such as `"1.0"`. Supply a nonempty `title`.
+- List at least one author in `authors`. Each entry needs a `name`.
+  Include the submitting author's `orcid` and use it as `submitter_orcid`
+  so admission can match the submitter to an author.
+- Give the `repository` its `url` and full 40-character lowercase `commit` hash.
+- In `licence`, give identifiers for both `manuscript` and `code`.
+- List datasets in `data`. Each needs a `name`, `url`, `licence` and
+  `access` set to `public`. Use an empty array if there are no datasets.
+- List contributors in `produced_by` with their `kind` (`human` or `agent`)
+  and `id`. Contributors may not review the work.
+- Put at least one claim ID in `main_claims`, without duplicates.
+- In `contracts`, set `evidence_report` to `scitex-live-paper.evidence-report@1`
+  and `review_packet` to `scitex-live-paper.review-packet@1`.
+
+Use `conversion` for a converted project. For a first submission, omit
+`supersedes` or set it to `null`. For a revision, copy the previous receipt's
+`submission_id` into `supersedes`, for example `"aj-0123456789abcdef"`.
+A version label such as `v1.0.0` is invalid here. Bundle validation checks
+the ID format without requiring a local copy of the previous submission.
+
+Older bundles with an empty string or a version label in `supersedes`
+can pass the 1.0 JSON schema and still fail `bundle validate` with
+`invalid-supersedes`. Correct a working copy and validate it again.
+Changing the manifest changes the submission ID. Keep the archived copy
+and its receipt intact. If the bundle was already submitted, check the
+previous receipt with the journal administrator before resubmitting.
 
 The submission id is `aj-` + the first 16 hex digits of the sha256 of the
 canonical manifest.
 
-## Admission checks
+Validation does not create a receipt. Even when `bundle validate --json`
+reports `invalid-supersedes` and exits with code 1, it can show the ID
+calculated from the manifest. Submitting that invalid bundle also exits
+with code 1 and creates no record. Correct the previous ID in your working
+copy and validate again. After `bundle submit ./submission --json` exits
+with code 0, keep the returned `submission_id`, `record_dir` and `created`
+value as your receipt.
 
-| check | required | what |
-|---|---|---|
-| `orcid` | yes | the submitter's ORCID resolves and is among the authors |
-| `repository` | yes | `repository.commit` checks out without credentials; `https://` only (operator flag `--allow-local-repositories` for local journals) |
-| `scitex-form` | yes | `scitex-dev linter validate-files --json`: `.scitex/dev/config.yaml` declares `project-type: research`, there are 0 errors, and `all_rules_ran` |
-| `main-claims-evidence` | yes | every main claim is `supported` with an evidence graph |
-| `evidence-bundle` | no | validates the pinned checkout's optional `.scitex/clew/evidence-bundle.json` against Clew's released schema and binds its main claims to the submitted report; format/binding only, no signature or file-hash certification |
-| `clew-reverify` | no | `not-run`: Clew state lives in the authors' host store, not in the snapshot |
-| `executability`, `reproduction` | no | `not-run` unless an isolated executor is configured; author code never runs on the host |
-
-The portable contracts are vendored byte-for-byte from Clew `v0.36.0`, with
-source commit and SHA-256 pins in `VENDORED.json`: evidence-bundle `1.0.0` /
-`1.1.0` and rerun-report `1.0.0` to `1.3.0`. Unknown extension keys survive validation.
-Malformed paths/hashes and ambiguous repeated run/claim IDs are refused.
-No Clew import or host-store access is needed to validate these formats.
-
-For execution, install `scitex-agent-container>=0.42.0` and select
-`--executor sac --sac-bin /path/to/sac`. Pin `--sandbox-image` and
-`--sandbox-image-sha256`, and use `--clew-requirement 'scitex-clew==0.36.0'`.
-The image must support SAC's network gateway (`python3` on PATH), `venv` and
-`ensurepip`. The journal calls only SAC's public CLI, with no agent harness,
-model key or host credentials. Only pre-staging wheel downloads receive the
-PyPI/files.pythonhosted.org allowlist. Every author-code phase has empty
-egress. The sealed gateway's proxy variables are retained; caller variables
-are not passed. A private fetch venv removes the need for global pip.
-
-The journal bounds captured output and the whole run directory, including
-SAC's transient logs. It retains outcome/egress metadata per phase and removes
-the transient SAC layers/logs. Where user cgroups are delegated, a systemd
-scope limits the supervisor/container tree's memory, CPU and PID count.
-Availability and enforcement are recorded explicitly.
-
-`--executor apptainer` remains available for direct-runtime operators; its
-wheel-fetch phase cannot restrict destination hosts and records that limit.
-It accepts `--sandbox-python` when the image's interpreter is outside PATH
-(for the SciTeX CI image: `/opt/venv-3.12/bin/python`). In both runtimes, the
-journal hashes replayed outputs itself and keeps sandbox reports untrusted.
+[Admission checks](18_admission.md) — Interpret results and check whether you can save a preprint.
 
 ## Preprint
 
-`preprint create` requires an admitted submission. It records:
+After admission, replace `ID` with your submission ID. Preview the full
+record without saving it, then run the second command only if you want to
+save it. The CLI requires `--yes` to save and never prompts.
 
-- an internal persistent ID, with the DOI `unregistered` until a minter runs;
-- hashes of the manifest, evidence report, review packet and admission
-  record;
-- `peer_reviewed: false`.
+```sh
+scitex-agentic-journal preprint create ID v1.1.0 --dry-run --json
+scitex-agentic-journal preprint create ID v1.1.0 --yes
+```
+
+Use `MAJOR.MINOR.PATCH` with an optional leading `v`. Keep the exact
+spelling when retrying. Once saved, `v1.1.0` and `1.1.0` count as different
+versions. Repeating the original version returns the saved record. For
+a new version, submit a new bundle linked to the previous ID via `supersedes`.
+
+Read the saved `preprint.json` without creating a record:
+
+```sh
+scitex-agentic-journal preprint show ID --json
+```
+
+If saving fails, fix the storage problem and use the show command above
+to check whether the record exists. If the record is missing, retry with
+the same submission ID and exact version. If the record exists but cannot
+be read, preserve it and ask the journal administrator to check it.
+
+Check `preprint_version` and `internal_id`. This local step does not
+register a DOI. The record has `doi: null`, `doi_status: "unregistered"`
+and `peer_reviewed: false`. It includes hashes of the manifest, evidence
+report, review packet and admission record. The full output also includes
+author details and the local path in `live_paper.bundle_dir`.
 
 ## Review ingestion (any source)
 
-`reviews ingest ID report.json source.json --channel operator-cli|self-declared`
+Replace `ID` with the submission ID of a saved preprint. The report's
+`submission_id` must match. When only the reviewer supplied the identity,
+use the following commands to file the review and inspect the saved records.
 
-Both channels are recorded as `verified_by_journal: false`. Verified channels (ORCID login, journal-issued service keys) come with an authenticated portal/API surface, not the CLI.
+```sh
+scitex-agentic-journal reviews ingest ID report.json source.json --channel self-declared
+scitex-agentic-journal reviews list ID --json
+```
 
-- **report**: `_contracts/schemas/review-report.schema.json`. It holds:
-  - `claim_findings[]`, each with `claim_id`, `verdict`, `graph_nodes`,
-    `severity`, `dimension` and `comment`;
-  - `general_findings[]` for text that is not a registered claim (no
-    verdict);
-  - `recommendation`.
-- **source**: `_contracts/schemas/review-source.schema.json`. Its `kind` is
-  `human`, `external-service` or `journal-panel`, and it carries the
-  identity, `declared_independence` and `disclosure`.
+Omit `--channel self-declared` only when the operator vouches for the
+identity. The default is `operator-cli`. Both channels record
+`attestation.verified_by_journal` as `false`. Filing the same report for
+the same reviewer again returns the original record, including its channel.
 
-What the journal does on ingestion:
+A storage error can leave the reviewer registered or the review saved
+before all findings are recorded. Keep the saved files. After resolving
+the storage problem, retry with the same submission ID, report, source
+and channel. Changing the report can create a second review. If the
+journal reports conflicting findings, preserve both inputs and ask the
+journal administrator to check the records.
 
-- writes each claim's `packet_state` itself and records every unmentioned
-  claim as `not-assessed`;
-- rejects unknown claims and graph nodes, and rejects authors or producers
-  as reviewers;
-- assigns per-submission pseudonyms (`r1`, `r2`, …);
-- adds findings to `findings.json` under stable keys, so re-filing never
-  duplicates them.
+### Review report
+
+In `report.json` (see `_contracts/schemas/review-report.schema.json`):
+
+- Set `schema` to `scitex-agentic-journal.review-report` and
+  `schema_version` to a string such as `"1.0"`. Copy the saved preprint's
+  `submission_id`.
+- Include both arrays, even if empty. Each entry in `claim_findings`
+  needs a `claim_id`, `verdict`, `severity` and `comment`. Optionally cite
+  `graph_nodes`. Each entry in `general_findings` needs a `location`,
+  `severity` and `comment`. Both kinds can include a `dimension`.
+- Include a nonempty `summary` and the report's `recommendation`
+  (`accept`, `minor-revision`, `major-revision` or `reject`). This field
+  records the reviewer's opinion. The editor decides.
+
+### Review source
+
+In `source.json` (see `_contracts/schemas/review-source.schema.json`):
+
+- Set `kind` to `human`, `external-service` or `journal-panel` and provide
+  an `identity` object describing the reviewer or service.
+- In `declared_independence`, supply booleans for `not_an_author` and
+  `saw_author_materials`. The journal refuses a review by an author.
+- Set `disclosure` to `blind`, `model-family` or `open`.
+
+### Recorded findings
+
+Use `reviews list ID --json` to inspect the saved records locally.
+The journal assigns a pseudonym such as `r1` within each submission.
+The full JSON still includes `source.identity`, even for blind reviews.
+Keep it private.
+
+The journal rejects an unknown claim ID. When a claim has an evidence
+graph, it also rejects a cited node outside that graph. When the claim
+has no graph, the journal keeps the cited IDs under
+`unverified_graph_nodes`, grouped by claim ID. Those citations remain
+unchecked.
+
+The journal copies each claim's `packet_state` from the evidence report.
+For a claim the reviewer omitted, the journal records `not-assessed`
+and sets `journal_filled` to `true`. These entries do not represent a
+reviewer's judgment and stay out of `findings.json`. The journal records
+the reviewer's comments there and groups them by reviewer, location or
+claim (including cited nodes), and dimension.
 
 ## Decision guard
 

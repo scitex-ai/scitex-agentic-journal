@@ -169,6 +169,38 @@ def test_unimplemented_tools_are_not_advertised(tmp_path):
     assert names == ["aj_get_submission"]
 
 
+def test_mcp_guide_arguments_read_a_local_demo(tmp_path):
+    # Arrange
+    import json
+
+    from click.testing import CliRunner
+
+    from scitex_agentic_journal._cli import main
+    from scitex_agentic_journal._django._examples import load_example_project
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "bundle.yaml").write_text(
+        "orcid_id: '0000-0000-0000-0000'\n"
+        "code_repo_url: 'https://example.invalid/demo.git'\n",
+        encoding="utf-8",
+    )
+    home = tmp_path / "journal-home"
+    load_example_project(bundle, home=home)
+    server = build_fastmcp_server(home=home)
+    guide = CliRunner().invoke(main, ["skills", "get", "31_mcp-and-agents"])
+    args = json.loads(guide.stdout.partition("arguments = ")[2].splitlines()[0])
+    # Act
+    result = _call(server, "aj_get_submission", args)
+    # Assert
+    assert (
+        guide.exit_code == 0
+        and result.data["found"] is True
+        and result.data["example"] is True
+        and result.data == get_submission(args["submission_id"], home=home)
+    )
+
+
 def test_actual_mcp_not_found_does_not_create_home(tmp_path):
     # Arrange
     home = tmp_path / "absent"

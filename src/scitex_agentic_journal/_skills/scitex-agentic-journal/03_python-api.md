@@ -7,18 +7,30 @@ tags: [scitex-agentic-journal-python-api]
 
 # Python API
 
-Stable entry points users (and downstream packages) import from
-`scitex_agentic_journal`. Names starting with `_` are internal and
-may change without a deprecation cycle; everything below is part of
-the public contract.
+## Look up a local submission
 
-## Top-level
+Use the top-level package to read an existing submission. Replace the
+example path with your journal home, the directory containing `submissions/`.
 
 ```python
+from pathlib import Path
+
 import scitex_agentic_journal as saj
 
-saj.__version__
+home = Path("journal-home")
+record = saj.get_submission("sub_example", home=home)
+print(record["found"])
 ```
+
+An empty archive returns `{"submission_id": "sub_example", "found": False}`.
+The lookup makes no network calls and creates no files. Omit the keyword-only
+`home` argument to use `SCITEX_AGENTIC_JOURNAL_HOME` or the default
+`~/.scitex/agentic-journal`. A saved review file may contain a test
+placeholder. Its presence alone does not establish that anyone reviewed
+the paper.
+
+The following sections describe internal modules for contributors.
+Imports through underscored modules may change between versions.
 
 ## Gate-1 (`scitex_agentic_journal._gate1`)
 
@@ -84,6 +96,10 @@ from scitex_agentic_journal._ports import (
 Gate-2 reviewer-agent engine — the ARA rubric, sub-report types,
 the in-memory runner, and the Qwen-class adapter stub.
 
+The local adapter produces a test record without running an AI model.
+The Qwen stub raises `NotImplementedError`. To file an existing report
+for a saved preprint, use the CLI command `reviews ingest`.
+
 ```python
 from scitex_agentic_journal._review import (
     ARA_RUBRIC_VERSION, AraRubric, Criticism, Severity,
@@ -137,6 +153,6 @@ from scitex_agentic_journal._mcp import (
 
 These exports expose passive catalogue, scope and audit primitives.
 `tool_catalogue()` returns planned tool metadata. One tool is served,
-`aj_get_submission` (Python: `get_submission(submission_id, home=None)`);
+`aj_get_submission` (Python: `get_submission(submission_id, *, home=None)`);
 `build_fastmcp_server()` registers it and
 `scitex-agentic-journal mcp list-tools --json` prints its schema. See [31_mcp-and-agents.md](31_mcp-and-agents.md).

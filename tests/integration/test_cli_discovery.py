@@ -1,6 +1,7 @@
 """Check discovery through the public Click entry point."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,86 @@ try:
     import tomllib
 except ImportError:  # Python 3.10
     import tomli as tomllib
+
+
+def test_readme_ecosystem_tracks_admission_executor_choices():
+    # Arrange
+    readme = Path(__file__).resolve().parents[2] / "README.md"
+    evaluate = main.commands["admission"].commands["evaluate"]
+    executor = next(param for param in evaluate.params if param.name == "executor")
+    # Act
+    section = readme.read_text(encoding="utf-8").split("## SciTeX Ecosystem", 1)[1]
+    section = section.split("## Part of SciTeX", 1)[0]
+    # Assert
+    assert (
+        f"default is `--executor {executor.default}`" in section
+        and all(f"`--executor {name}`" in section for name in executor.type.choices)
+    )
+
+
+def test_readme_distinguishes_filed_reports_from_legacy_review_records():
+    # Arrange
+    readme = Path(__file__).resolve().parents[2] / "README.md"
+    # Act
+    architecture = readme.read_text(encoding="utf-8").split("## Architecture", 1)[1]
+    diagram = architecture.split("```mermaid", 1)[1].split("```", 1)[0]
+    edges = re.sub(r'\["[^"]*"\]', "", diagram)
+    # Assert
+    assert (
+        "reviews ingest" in diagram
+        and "reviews list" in diagram
+        and "placeholder" in diagram
+        and "review --> decide" not in edges
+        and "live_record --> decide" in edges
+    )
+
+
+def test_readme_shows_review_channel_and_local_lookup():
+    # Arrange
+    readme = Path(__file__).resolve().parents[2] / "README.md"
+    ingest = main.commands["reviews"].commands["ingest"]
+    channel = next(param for param in ingest.params if param.name == "channel")
+    # Act
+    section = readme.read_text(encoding="utf-8").split("## Quick Start", 1)[1]
+    section = section.split("### Look up a local review badge", 1)[0]
+    filed, listed = [
+        line.split()[2:]
+        for line in section.splitlines()
+        if line.startswith("scitex-agentic-journal reviews ")
+    ]
+    # Assert
+    assert (
+        filed[0] == "ingest"
+        and filed[2:] == ["report.json", "source.json", "--channel", "self-declared"]
+        and filed[-1] in channel.type.choices
+        and listed == ["list", filed[1]]
+        and f"`{channel.default}`" in section
+        and "`attestation.channel`" in section
+        and "`source.identity`" in section
+    )
+
+
+def test_readme_saves_previewed_preprint_before_ingesting_a_review():
+    # Arrange
+    readme = Path(__file__).resolve().parents[2] / "README.md"
+    # Act
+    commands = [
+        line.split()[1:]
+        for line in readme.read_text(encoding="utf-8").splitlines()
+        if line.startswith("scitex-agentic-journal ")
+    ]
+    preview, save, ingest = [
+        args
+        for args in commands
+        if args[:2] in (["preprint", "create"], ["reviews", "ingest"])
+    ]
+    # Assert
+    create = ["preprint", "create", preview[2], preview[3]]
+    assert (preview, save, ingest[:3]) == (
+        [*create, "--dry-run", "--json"],
+        [*create, "--yes"],
+        ["reviews", "ingest", preview[2]],
+    )
 
 
 @pytest.mark.parametrize(
@@ -198,6 +279,74 @@ def test_json_help_lists_both_dry_run_flags(path):
     assert (flag["opts"], flag["secondary_opts"]) == (["--dry-run"], ["--no-dry-run"])
 
 
+@pytest.mark.parametrize(
+    "page,requirement",
+    [
+        ("SKILL", "scitex-agentic-journal[mcp]"),
+        ("01_installation", "scitex-agentic-journal[mcp]"),
+        ("31_mcp-and-agents", "scitex-agentic-journal[mcp]"),
+        ("01_installation", "scitex-agentic-journal[dev]"),
+        ("01_installation", "scitex-agentic-journal[all]"),
+        ("01_installation", ".[dev]"),
+    ],
+)
+def test_install_examples_quote_extras(page, requirement):
+    # Arrange
+    runner = CliRunner()
+    # Act
+    guide = runner.invoke(main, ["skills", "get", page])
+    # Assert
+    examples = [
+        line
+        for line in guide.stdout.splitlines()
+        if "pip install" in line and requirement in line
+    ]
+    assert examples and all(
+        f"'{requirement}'" in line or f'"{requirement}"' in line for line in examples
+    )
+
+
+def test_mcp_help_points_to_a_local_lookup_example():
+    # Arrange
+    runner = CliRunner()
+    lookup = ["skills", "get", "31_mcp-and-agents"]
+    # Act
+    help_result = runner.invoke(main, ["mcp", "list-tools", "--help"])
+    guide = runner.invoke(main, lookup)
+    # Assert
+    text = " ".join(help_result.stdout.split())
+    assert (
+        help_result.exit_code == guide.exit_code == 0
+        and " ".join(lookup) in text
+        and "input schemas" in text
+        and "does not read submissions" in text
+        and 'client.call_tool("aj_get_submission"' in guide.stdout
+    ), help_result.output
+
+
+def test_examples_distinguish_clew_results_from_a_saved_submission():
+    # Arrange
+    from scitex_agentic_journal._submit._persist import GATE1_RECORD_FILENAME
+
+    examples = Path(__file__).resolve().parents[2] / "examples" / "README.md"
+    # Act
+    text = examples.read_text(encoding="utf-8")
+    clew, submit = text.split("## Submit a legacy bundle", 1)
+    clew = clew.split("## Gate-1 Clew-DAG verification", 1)[1]
+    # Assert
+    assert (
+        "GATE-1 PASS" not in clew
+        and "result.green_claims" in clew
+        and "result.red_claims" in clew
+        and "submit ./paper/" in submit
+        and "GATE-1 PASS" in submit
+        and f"submissions/<submission-id>/{GATE1_RECORD_FILENAME}" in submit
+        and "Could not confirm submission storage" in submit
+        and "before retrying" in submit
+        and "12_gate1-checks.md#finding-the-saved-record" in submit
+    )
+
+
 def test_root_help_explains_journal_storage():
     # Arrange
     runner = CliRunner()
@@ -233,6 +382,39 @@ def test_package_summary_matches_python_and_cli_help():
         and "reviews ingest" in text
         and "admission evaluate" in text
     ), help_result.output
+
+
+def test_readme_offers_base_install_before_quick_start():
+    # Arrange
+    root = Path(__file__).resolve().parents[2]
+    metadata = root / "pyproject.toml"
+    project = tomllib.loads(metadata.read_text(encoding="utf-8"))["project"]
+    # Act
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    intro, heading, _ = readme.partition("## Quick Start")
+    # Assert
+    assert (
+        heading
+        and f"python -m pip install {project['name']}" in intro.splitlines()
+        and project["requires-python"] in intro
+    )
+
+
+def test_installation_guide_matches_mcp_extra():
+    # Arrange
+    metadata = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    project = tomllib.loads(metadata.read_text(encoding="utf-8"))["project"]
+    requirements = project["optional-dependencies"]["mcp"]
+    fastmcp = next(req for req in requirements if req.startswith("fastmcp"))
+    # Act
+    guide = CliRunner().invoke(main, ["skills", "get", "01_installation"])
+    # Assert
+    assert (
+        guide.exit_code == 0
+        and project["requires-python"] in guide.stdout
+        and fastmcp in guide.stdout
+        and "aj_get_submission" in guide.stdout
+    )
 
 
 def test_api_help_describes_sorted_json_names():
