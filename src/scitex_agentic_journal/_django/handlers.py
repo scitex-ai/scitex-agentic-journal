@@ -58,8 +58,7 @@ def load_example(request: HttpRequest) -> JsonResponse:
 
     * ``201`` ``{"ok": true, "submission_id": "example-project-mnist", ...}``
       on JSON requests.
-    * ``303`` redirect to the app index on form posts (the empty-state
-      button), so the browser lands on the populated archive.
+    * ``303`` redirect to the populated archive on form posts.
     * ``405`` on non-POST.
     * ``404`` when the example bundle is not installed server-side.
     * ``422`` when the example bundle manifest is malformed.
@@ -99,7 +98,7 @@ def load_example(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"ok": True, **receipt}, status=201)
     index = request.path
     index = index.removesuffix(EXAMPLE_LOAD_SUFFIX)
-    return HttpResponseRedirect(index, status=303)
+    return HttpResponseRedirect(f"{index}?section=archive", status=303)
 
 
 _MAX_BUNDLE_YAML_BYTES: Final[int] = 256 * 1024

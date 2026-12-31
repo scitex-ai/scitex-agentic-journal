@@ -31,6 +31,24 @@ def _bundle(tmp_path: Path) -> Path:
     return bundle
 
 
+def test_public_lookup_identifies_demo_acceptance(tmp_path: Path) -> None:
+    # Arrange
+    from scitex_agentic_journal import get_submission
+
+    home = tmp_path / "home"
+    _examples.load_example_project(_bundle(tmp_path), home=home)
+    # Act
+    record = get_submission("example-project-mnist", home=home)
+    # Assert
+    assert (
+        record["found"] is True
+        and record["example"] is True
+        and record["placeholder"] is False
+        and record["verdict"] == "accept"
+        and record["has_review"] is False
+    )
+
+
 def test_load_example_returns_fixed_id(tmp_path: Path) -> None:
     # Arrange
     bundle = _bundle(tmp_path)
@@ -103,6 +121,52 @@ def test_load_example_missing_bundle_raises(tmp_path: Path) -> None:
     # Assert
     with pytest.raises(_examples.ExampleUnavailable):
         _examples.load_example_project(missing, home=tmp_path / "home")
+
+
+def test_missing_explicit_demo_directory_reports_only_that_path(tmp_path, process):
+    # Arrange
+    configured = _bundle(tmp_path)
+    process.environ[_examples.EXAMPLE_BUNDLE_ENV] = str(configured)
+    missing = tmp_path / "missing demo"
+    home = tmp_path / "records"
+    # Act
+    try:
+        _examples.load_example_project(bundle_dir=missing, home=home)
+    except _examples.ExampleUnavailable as exc:
+        message = str(exc)
+    else:
+        message = ""
+    # Assert
+    assert (
+        str(missing) in message
+        and "bundle_dir" in message
+        and str(configured) not in message
+        and not home.exists()
+    )
+
+
+def test_missing_configured_demo_directory_uses_home_project(tmp_path, process):
+    # Arrange
+    process.environ["HOME"] = str(tmp_path)
+    process.environ[_examples.EXAMPLE_BUNDLE_ENV] = str(tmp_path / "missing demo")
+    project = _bundle(tmp_path / "proj")
+    # Act
+    found = _examples.default_example_bundle_dir()
+    # Assert
+    assert found == project
+
+
+def test_existing_demo_directory_wins_even_without_manifest(tmp_path, process):
+    # Arrange
+    process.environ["HOME"] = str(tmp_path)
+    _bundle(tmp_path / "proj")
+    configured = tmp_path / "empty demo"
+    configured.mkdir()
+    process.environ[_examples.EXAMPLE_BUNDLE_ENV] = str(configured)
+    # Act
+    found = _examples.default_example_bundle_dir()
+    # Assert
+    assert found == configured
 
 
 def test_default_bundle_dir_falls_back_to_home_proj(tmp_path: Path) -> None:
