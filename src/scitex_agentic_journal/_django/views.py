@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.http import HttpRequest, JsonResponse
@@ -69,41 +70,73 @@ def _page_base(request):
 def app_page(request: HttpRequest):
     """Render original author guidance alongside the user's recorded workflow."""
     from scitex_agentic_journal import __version__
+    from scitex_agentic_journal._submit._loader import MANIFEST_FILENAME
+
+    from ._examples import default_example_bundle_dir
+    from .handlers import (
+        _MAX_BUNDLE_YAML_BYTES,
+        _MAX_EXTRA_FILE_BYTES,
+        _MAX_EXTRA_FILES,
+        _MAX_TOTAL_BYTES,
+    )
 
     home = request_home(request)
-    from ._examples import default_example_bundle_dir
 
     section = request.GET.get("section", "authors")
     if section not in {key for key, _ in SECTIONS}:
         section = "authors"
     selected = request.GET.get("submission", "")
-    summary = _leaf.get_submission_summary(selected, home) if selected else None
-    if selected and summary is None:
-        return JsonResponse({"error": "submission-not-found"}, status=404)
-    review = _leaf.read_record(selected, "review", home) if summary else None
-    decision = _leaf.read_record(selected, "decision", home) if summary else None
+    details = None
+    if selected:
+        if section == "review":
+            details = _leaf.submission_details(selected, home)
+            found = details is not None
+        else:
+            found = _leaf.submission_dir(selected, home) is not None
+        if not found:
+            return JsonResponse({"error": "submission-not-found"}, status=404)
+    selection = {"submission": selected} if selected else {}
+    section_links = {
+        key: "?" + urlencode({"section": key, **selection}) for key, _ in SECTIONS
+    }
+    archive = {}
+    if section == "authors":
+        archive = {"placeholder": not selected and not _leaf.has_submissions(home)}
+    elif section == "archive":
+        archive = _leaf.list_archive(home)
     context = {
         **shell_context(
             "Agentic Journal",
             panes={"ai": "unused", "files": "unused", "viewer": "unused"},
         ),
-        **_leaf.list_archive(home),
+        **archive,
         "app_scope": _app_scope(),
         "app_version": __version__,
         "current_project": None,  # A view never changes the host's global project profile.
         "sections": [
-            {"key": key, "label": label, "active": key == section}
+            {
+                "key": key,
+                "label": label,
+                "active": key == section,
+                "href": section_links[key],
+            }
             for key, label in SECTIONS
         ],
         "section": section,
+        "section_links": section_links,
+        "max_files": _MAX_EXTRA_FILES,
+        "file_max_bytes": str(_MAX_EXTRA_FILE_BYTES),
+        "file_max_kib": _MAX_EXTRA_FILE_BYTES // 1024,
+        "total_max_bytes": str(_MAX_TOTAL_BYTES),
+        "total_max_mib": _MAX_TOTAL_BYTES // 1024**2,
+        "manifest_max_bytes": str(_MAX_BUNDLE_YAML_BYTES),
+        "manifest_max_kib": _MAX_BUNDLE_YAML_BYTES // 1024,
         "page_base": _page_base(request),
         "submit_url": _page_base(request) + "submit/",
-        "example_available": default_example_bundle_dir().is_dir(),
+        "example_available": (default_example_bundle_dir() / MANIFEST_FILENAME).is_file(),
         "example_load_url": _page_base(request)
         + "examples/example-project-mnist/load/",
-        "selected_submission": summary,
-        "review": _leaf._record_block(review) if review else None,
-        "decision": _leaf._record_block(decision) if decision else None,
+        **(details or {}),
     }
     return render(request, "scitex_agentic_journal/app.html", context)
 
@@ -170,10 +203,12 @@ def decision_dashboard_view(request):
 
 @journal_request
 def validator_view(request, submission_id):
-    home = request_home(request)
-    if _leaf.get_submission_summary(submission_id, home) is None:
+    report = _leaf.validator_report(
+        submission_id, request_home(request), require_submission=True
+    )
+    if report is None:
         return JsonResponse({"error": "submission-not-found"}, status=404)
-    return JsonResponse(_leaf.validator_report(submission_id, home))
+    return JsonResponse(report)
 
 
 @journal_request

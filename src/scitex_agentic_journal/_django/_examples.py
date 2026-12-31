@@ -152,6 +152,12 @@ def load_example_project(
         else default_example_bundle_dir()
     )
     if not bundle.is_dir():
+        if bundle_dir is not None:
+            raise ExampleUnavailable(
+                f"Example directory not found at {bundle}. "
+                "Set bundle_dir to the folder containing bundle.yaml "
+                "or omit it to search the configured locations."
+            )
         tried = ", ".join(str(p) for p in _candidate_bundle_dirs())
         raise ExampleUnavailable(
             f"example bundle not found at {bundle} (tried: {tried}) — set "

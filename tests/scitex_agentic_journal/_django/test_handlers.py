@@ -532,14 +532,23 @@ def test_load_example_json_returns_submission_id(_home: Path, _example_bundle: P
     assert body.get("submission_id") == "example-project-mnist"
 
 
-def test_load_example_form_redirects_to_index(_home: Path, _example_bundle: Path) -> None:
+def test_load_example_form_redirects_to_archive(_home: Path, _example_bundle: Path) -> None:
     # Arrange
     _home
     _example_bundle
     # Act
     response = _client().post("/aj/examples/example-project-mnist/load/")
     # Assert
-    assert (response.status_code, response["Location"]) == (303, "/aj/")
+    assert (response.status_code, response["Location"]) == (303, "/aj/?section=archive")
+
+
+def test_load_example_form_lands_on_example_row(_home: Path, _example_bundle: Path):
+    # Arrange
+    client = _client()
+    # Act
+    response = client.post("/aj/examples/example-project-mnist/load/", follow=True)
+    # Assert
+    assert b'?section=review&amp;submission=example-project-mnist"' in response.content
 
 
 def test_load_example_rejects_get(_home: Path) -> None:
