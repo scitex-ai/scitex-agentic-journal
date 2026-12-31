@@ -23,6 +23,8 @@ from typing import Any
 
 import click
 
+from .._records import RecordError
+
 
 def _emit(payload: Any, as_json: bool, line: str) -> None:
     if as_json:
@@ -86,6 +88,11 @@ class _JsonCommand(click.Command):
             ctx.params["as_json"] = True
         try:
             return super().invoke(ctx)
+        except RecordError as error:
+            exc = _fail(error)
+            if ctx.params.get("as_json"):
+                self._abort(exc)
+            raise exc from error
         except click.ClickException as exc:
             if ctx.params.get("as_json"):
                 self._abort(exc)

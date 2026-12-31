@@ -8,6 +8,12 @@ from pathlib import Path
 import pytest
 
 from scitex_agentic_journal._decide import DecisionLoadError, persist_decision
+from scitex_agentic_journal._decide._binding import (
+    BindingError,
+    check_made_on,
+    check_submitted,
+    made_on,
+)
 from scitex_agentic_journal._decide._engine import DecisionEngine
 from scitex_agentic_journal._publish import PublishLoadError, load_submission_records
 from scitex_agentic_journal._review import persist_review
@@ -72,6 +78,20 @@ def test_a_paper_changed_after_the_decision_is_refused(tmp_path: Path) -> None:
     refusal = _refusal(tmp_path)
     # Assert
     assert "the files of the submission changed after the decision" in refusal
+
+
+def test_changed_manuscript_guidance(tmp_path: Path) -> None:
+    # Arrange
+    folder = write_gate1(tmp_path)
+    persist_review(live_review("accept"), home=tmp_path, now=FIXED_TIME)
+    record = {"made_on": made_on(folder)}
+    (tmp_path / "bundle" / "paper.tex").write_text("Revised.", encoding="utf-8")
+    expected = r"restore the original files.*submit the revision.*new review"
+    # Act
+    refusal = pytest.raises(BindingError, match=expected)
+    # Assert
+    with refusal:
+        check_made_on(SUBMISSION_ID, folder, record)
 
 
 def test_a_file_added_after_the_decision_is_refused(tmp_path: Path) -> None:
@@ -173,6 +193,46 @@ def test_a_refusal_is_one_line(tmp_path: Path) -> None:
     lines = _refusal(tmp_path).splitlines()
     # Assert
     assert len(lines) == 1
+
+
+def test_gate_recheck_reports_wrong_submission(tmp_path: Path) -> None:
+    # Arrange
+    folder = write_gate1(tmp_path)
+    persist_review(live_review(), home=tmp_path, now=FIXED_TIME)
+    bound = made_on(folder)
+    edit_record(folder / "gate1.json", lambda gate: gate.update(submission_id="other"))
+    # Act
+    expected = f"expected submission_id {SUBMISSION_ID}"
+    refusal = pytest.raises(BindingError, match=expected)
+    # Assert
+    with refusal:
+        check_submitted(folder, bound)
+
+
+def test_gate_recheck_reports_unreadable_record(tmp_path: Path) -> None:
+    # Arrange
+    folder = write_gate1(tmp_path)
+    persist_review(live_review(), home=tmp_path, now=FIXED_TIME)
+    bound = made_on(folder)
+    (folder / "gate1.json").write_text("{", encoding="utf-8")
+    # Act
+    refusal = pytest.raises(BindingError, match=r"gate1\.json is not valid JSON")
+    # Assert
+    with refusal:
+        check_submitted(folder, bound)
+
+
+def test_gate_recheck_refuses_replaced_record(tmp_path: Path) -> None:
+    # Arrange
+    folder = write_gate1(tmp_path)
+    persist_review(live_review(), home=tmp_path, now=FIXED_TIME)
+    bound = made_on(folder)
+    edit_record(folder / "gate1.json", lambda gate: gate.update(verdict="fail"))
+    # Act
+    refusal = pytest.raises(BindingError, match="gate record changed")
+    # Assert
+    with refusal:
+        check_submitted(folder, bound)
 
 
 def test_no_decision_is_written_without_a_gate_record(tmp_path: Path) -> None:

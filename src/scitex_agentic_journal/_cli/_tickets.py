@@ -14,6 +14,7 @@ import click
 
 from scitex_agentic_journal import _exchange as ex
 from scitex_agentic_journal import _reviewer
+from scitex_agentic_journal._records import RecordError, save_output
 
 
 def _connection(command):
@@ -46,7 +47,7 @@ def _connect(hub_url: str, project: str, key_file: str) -> ex.HubTickets:
 
 def _show(action) -> str:
     if action.kind == "open":
-        return f"--- {action.finding}: open \"{action.title}\"\n{action.body}"
+        return f'--- {action.finding}: open "{action.title}"\n{action.body}'
     end = " and close the ticket" if action.resolve else ""
     commit = f" (commit {action.commit})" if action.commit else ""
     return f"--- {action.finding}: reply on {action.ticket}{commit}{end}\n{action.body}"
@@ -82,7 +83,9 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
     @tickets.command(name="open-findings")
     @click.argument("report", type=click.Path(exists=True, dir_okay=False))
-    @click.option("--version", "version", default="", help="Commit of the paper that was read.")
+    @click.option(
+        "--version", "version", default="", help="Commit of the paper that was read."
+    )
     @_posting
     def open_findings(report, version, hub_url, project, key_file, dry_run, assume_yes):
         """Open one ticket per finding of REPORT (key: the reviewer's).
@@ -121,9 +124,13 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
     @tickets.command(name="post-verdicts")
     @click.argument("verdicts", type=click.Path(exists=True, dir_okay=False))
-    @click.option("--version", "version", default="", help="Commit of the paper that was read.")
+    @click.option(
+        "--version", "version", default="", help="Commit of the paper that was read."
+    )
     @_posting
-    def post_verdicts(verdicts, version, hub_url, project, key_file, dry_run, assume_yes):
+    def post_verdicts(
+        verdicts, version, hub_url, project, key_file, dry_run, assume_yes
+    ):
         """Reply with the reviewer's VERDICTS and close what is settled.
 
         New findings of the same file become new tickets. The key has to be
@@ -146,8 +153,12 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
     @tickets.command(name="export")
     @click.argument("out", type=click.Path(dir_okay=False))
-    @click.option("--dry-run", is_flag=True, help="Count the tickets and write nothing.")
-    @click.option("--yes", "-y", "assume_yes", is_flag=True, help="Replace OUT if it exists.")
+    @click.option(
+        "--dry-run", is_flag=True, help="Count the tickets and write nothing."
+    )
+    @click.option(
+        "--yes", "-y", "assume_yes", is_flag=True, help="Replace OUT if it exists."
+    )
     @_connection
     def export(out, hub_url, project, key_file, dry_run, assume_yes):
         """Write every ticket with its replies to OUT, to keep the history.
@@ -160,18 +171,27 @@ def register_tickets_commands(main_group: click.Group) -> None:
         """
         if Path(out).exists() and not (assume_yes or dry_run):
             raise click.UsageError(f"{out} exists. Add --yes to replace it.")
-        try:
+
+        def render():
+            nonlocal rows
             rows = _connect(hub_url, project, key_file).list()
-        except ex.ExchangeError as exc:
+            rows.sort(key=lambda row: row["number"])
+            return (
+                json.dumps(
+                    {"project": project, "tickets": rows}, indent=2, ensure_ascii=False
+                )
+                + "\n"
+            )
+
+        rows = []
+        try:
+            if dry_run:
+                render()
+                click.echo(f"{len(rows)} tickets to write to {out}")
+                return
+            save_output(Path(out), render, replace=assume_yes)
+        except (ex.ExchangeError, RecordError, OSError) as exc:
             raise click.ClickException(str(exc)) from exc
-        if dry_run:
-            click.echo(f"{len(rows)} tickets to write to {out}")
-            return
-        rows.sort(key=lambda row: row["number"])
-        Path(out).write_text(
-            json.dumps({"project": project, "tickets": rows}, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
         click.echo(f"{len(rows)} tickets written to {out}")
 
     @tickets.command(name="export-reviewer")
@@ -208,7 +228,7 @@ def register_tickets_commands(main_group: click.Group) -> None:
                 language=language,
                 dry_run=dry_run or not assume_yes,
             )
-        except _reviewer.ReviewerError as exc:
+        except (_reviewer.ReviewerError, RecordError, OSError) as exc:
             raise click.ClickException(str(exc)) from exc
         for name in files:
             click.echo(name)
@@ -218,7 +238,11 @@ def register_tickets_commands(main_group: click.Group) -> None:
     @tickets.command(name="prepare-inputs")
     @click.argument("out", type=click.Path())
     @click.argument("paper", type=click.Path(exists=True, dir_okay=False))
-    @click.option("--supplement", type=click.Path(exists=True, dir_okay=False), help="Supplement, PDF.")
+    @click.option(
+        "--supplement",
+        type=click.Path(exists=True, dir_okay=False),
+        help="Supplement, PDF.",
+    )
     @click.option(
         "--live-paper",
         type=click.Path(exists=True, file_okay=False),
@@ -229,7 +253,11 @@ def register_tickets_commands(main_group: click.Group) -> None:
         type=click.Path(exists=True, dir_okay=False),
         help="Report on the version before, or the file of prepare-round.",
     )
-    @click.option("--answers", type=click.Path(exists=True, dir_okay=False), help="The authors' answers.")
+    @click.option(
+        "--answers",
+        type=click.Path(exists=True, dir_okay=False),
+        help="The authors' answers.",
+    )
     @click.option(
         "--project",
         type=click.Path(exists=True, file_okay=False),
@@ -241,21 +269,38 @@ def register_tickets_commands(main_group: click.Group) -> None:
         multiple=True,
         help="A finding of the scan that a person has looked at, as path:rule:line.",
     )
-    @click.option("--task-file", type=click.Path(dir_okay=False), help="Also write the task for the agent here.")
+    @click.option(
+        "--task-file",
+        type=click.Path(dir_okay=False),
+        help="Also write the task for the agent here.",
+    )
     def prepare_inputs(
-        out, paper, supplement, live_paper, previous, answers, project, accepted, task_file
+        out,
+        paper,
+        supplement,
+        live_paper,
+        previous,
+        answers,
+        project,
+        accepted,
+        task_file,
     ):
         """Write the folder OUT that a closed reviewer reads for PAPER.
 
-        OUT must not exist. With --answers the reading judges the answers;
+        Use a new OUT. With --task-file, an identical retry can finish a
+        missing task after verifying all inputs. With --answers the reading judges the answers;
         without, it is a new review.
 
         Example:
 
           $ scitex-agentic-journal tickets prepare-inputs inputs paper.pdf --task-file task.md
         """
-        if task_file and Path(task_file).exists():
-            raise click.ClickException(f"{task_file} exists already")
+        if task_file and Path(task_file).resolve().is_relative_to(Path(out).resolve()):
+            raise click.ClickException("Choose a task file outside the inputs folder.")
+        if task_file and Path(task_file).exists() and not Path(out).exists():
+            raise click.ClickException(
+                f"{task_file} exists already. Inspect it or use a new task file."
+            )
         try:
             reading = ex.prepare_inputs(
                 out,
@@ -266,11 +311,19 @@ def register_tickets_commands(main_group: click.Group) -> None:
                 answers=answers,
                 project=project,
                 accepted=accepted,
+                resume=bool(task_file),
             )
-        except ex.ExchangeError as exc:
+        except (ex.ExchangeError, RecordError, OSError) as exc:
             raise click.ClickException(str(exc)) from exc
         if task_file:
-            Path(task_file).write_text(reading.task, encoding="utf-8")
+            try:
+                save_output(
+                    Path(task_file), lambda: reading.task, replace=False, reuse=True
+                )
+            except (RecordError, OSError) as exc:
+                raise click.ClickException(
+                    f"Keep {out}. Choose new input and task paths to retry: {exc}"
+                ) from exc
         code = [name for name in reading.files if name.startswith("project/")]
         for name, digest in reading.files.items():
             if name not in code:
@@ -339,15 +392,20 @@ def register_tickets_commands(main_group: click.Group) -> None:
 
           $ scitex-agentic-journal tickets prepare-round report.json verdicts.json previous-review.json
         """
-        try:
+
+        def render():
+            nonlocal data
             data = ex.next_review(
-                ex.load_document(previous, ex.REPORT), ex.load_document(verdicts, ex.VERDICTS)
+                ex.load_document(previous, ex.REPORT),
+                ex.load_document(verdicts, ex.VERDICTS),
             )
-        except ex.ExchangeError as exc:
+            return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+        data = {}
+        try:
+            save_output(Path(out), render)
+        except (ex.ExchangeError, RecordError, OSError) as exc:
             raise click.ClickException(str(exc)) from exc
-        Path(out).write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
         click.echo(f"{len(data['findings'])} open findings written to {out}")
 
 

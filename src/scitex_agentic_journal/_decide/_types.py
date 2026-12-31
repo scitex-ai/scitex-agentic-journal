@@ -12,7 +12,7 @@ is purely structured rationale.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -93,3 +93,4 @@ class DecisionRecord:
     rule_hits: tuple[RuleHit, ...]
     decided_at: datetime
     review_content_hash: str
+    previous_decision_sha256: str | None = field(default=None, compare=False, repr=False)

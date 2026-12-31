@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from scitex_agentic_journal._publish._types import PersistentId
+from scitex_agentic_journal._records import journal_home, record_lock, write_text_atomic
 
 PERSISTENT_ID_FILENAME = "persistent_id.json"
 """On-disk filename for the persisted persistent-ID record."""
@@ -52,13 +52,6 @@ class PersistedPersistentId:
     backend: str
 
 
-def _submission_home() -> Path:
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
-
-
 def _record_to_jsonable(submission_id: str, persistent_id: PersistentId) -> dict:
     return {
         "submission_id": submission_id,
@@ -81,6 +74,10 @@ def persist_persistent_id(
 ) -> PersistedPersistentId:
     """Write ``persistent_id.json`` for ``submission_id``.
 
+    The complete record replaces the previous file atomically. A directory
+    sync can fail after replacement. On an I/O error, check the saved ID and
+    timestamp before retrying with the same :class:`PersistentId`.
+
     Parameters
     ----------
     submission_id :
@@ -101,7 +98,7 @@ def persist_persistent_id(
         Receipt with the submission id, on-disk record path, and
         the persisted :class:`PersistentId`.
     """
-    root = home if home is not None else _submission_home()
+    root = journal_home(home).absolute()
     submission_dir = root / "submissions" / submission_id
     submission_dir.mkdir(parents=True, exist_ok=True)
     record_path = submission_dir / PERSISTENT_ID_FILENAME
@@ -117,9 +114,10 @@ def persist_persistent_id(
         "written_at_utc": written_at,
         "record": record,
     }
-    record_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
-    )
+    with record_lock(
+        submission_dir, unchanged=(record_path, submission_dir / "decision.json")
+    ):
+        write_text_atomic(record_path, json.dumps(payload, indent=2, sort_keys=True))
     return PersistedPersistentId(
         submission_id=submission_id,
         record_path=record_path,

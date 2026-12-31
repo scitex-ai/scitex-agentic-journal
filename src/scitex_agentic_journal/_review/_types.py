@@ -140,6 +140,8 @@ class ReviewRecord:
     """``live`` only when a real reviewer produced the record. ``stub`` and
     ``unknown`` records are structural placeholders and the decision engine
     refuses them (design 01, defect 1)."""
+    # Local snapshot for the decision writer. Never part of the review hash.
+    previous_decision_sha256: str | None = field(default=None, compare=False, repr=False)
 
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,54 @@ def _record(submission_id: str = "sub_2026_06_13_abc123") -> ReviewRecord:
     )
 
 
+def test_review_survives_process_death(tmp_path, interrupt_save):
+    # Arrange
+    record = _record()
+    folder = tmp_path / "submissions" / record.submission_id
+    path = folder / REVIEW_RECORD_FILENAME
+
+    def save():
+        return persist_review(record, home=tmp_path, now=_FIXED_TIME)
+
+    interrupt_save(path, save)
+    # Act
+    receipt = save()
+    # Assert
+    assert (
+        receipt.record_path == path
+        and json.loads(path.read_text())["content_hash"] == receipt.content_hash
+        and not list(folder.glob(".review-*"))
+    )
+
+
+def test_review_relative_home_returns_absolute_receipt(tmp_path: Path, process):
+    # Arrange
+    process.chdir(tmp_path)
+    record = _record()
+    # Act
+    saved = persist_review(record, home=Path("home"), now=_FIXED_TIME)
+    process.chdir(tmp_path / "home")
+    # Assert
+    assert saved.record_path.is_absolute() and saved.record_path.is_file()
+
+
+def test_persist_review_keeps_open_readers_on_the_previous_record(tmp_path: Path):
+    # Arrange
+    record = _record()
+    path = persist_review(record, home=tmp_path, now=_FIXED_TIME).record_path
+    later = _FIXED_TIME.replace(minute=1)
+    # Act
+    with path.open(encoding="utf-8") as reader:
+        persist_review(record, home=tmp_path, now=later)
+        previous = json.load(reader)
+    current = json.loads(path.read_text(encoding="utf-8"))
+    # Assert
+    assert (previous["written_at_utc"], current["written_at_utc"]) == (
+        _FIXED_TIME.isoformat(),
+        later.isoformat(),
+    )
+
+
 def test_persist_review_returns_persisted_review_instance(tmp_path: Path) -> None:
     # Arrange
     record = _record()

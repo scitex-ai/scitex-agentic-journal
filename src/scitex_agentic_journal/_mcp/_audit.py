@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from scitex_agentic_journal._mcp._scopes import TokenScope
+from scitex_agentic_journal._records import save_output
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,9 +66,7 @@ class AuditLog:
             ts=datetime.now(tz=timezone.utc),
             payload_summary=dict(payload_summary or {}),
         )
-        with self._path.open("a", encoding="utf-8") as fh:
-            fh.write(_entry_to_json_line(entry))
-            fh.write("\n")
+        save_output(self._path, lambda: _entry_to_json_line(entry) + "\n", append=True)
         return entry
 
     def read_all(self) -> tuple[AuditEntry, ...]:

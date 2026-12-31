@@ -33,6 +33,7 @@ from scitex_agentic_journal._publish._load_records import (
     load_submission_records,
 )
 from scitex_agentic_journal._publish._types import PersistentId
+from scitex_agentic_journal._records import journal_home, record_lock, write_text_atomic
 
 
 PUBLISHED_DIRNAME = "published"
@@ -60,6 +61,11 @@ def _bundle_to_jsonable(bundle: LivePaperBundle) -> dict:
     }
 
 
+def serialize_bundle(bundle: LivePaperBundle) -> str:
+    """Use the same JSON for the CLI preview and the local file."""
+    return json.dumps(_bundle_to_jsonable(bundle), indent=2, sort_keys=True)
+
+
 @dataclass(frozen=True, slots=True)
 class LocalFilesystemLivePaperPort:
     """Default M5 port — write the bundle envelope to disk.
@@ -81,13 +87,11 @@ class LocalFilesystemLivePaperPort:
 
     def publish(self, bundle: LivePaperBundle) -> PublishReceipt:
         """Write ``bundle.json`` under ``home/published/<submission_id>/``."""
-        out_dir = self.home / PUBLISHED_DIRNAME / bundle.submission_id
+        out_dir = self.home.absolute() / PUBLISHED_DIRNAME / bundle.submission_id
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / BUNDLE_FILENAME
-        out_path.write_text(
-            json.dumps(_bundle_to_jsonable(bundle), indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
+        with record_lock(out_dir, unchanged=(out_path,), directory_only=True):
+            write_text_atomic(out_path, serialize_bundle(bundle))
         return PublishReceipt(
             persistent_id=bundle.persistent_id,
             viewer_url=out_path.as_uri(),
@@ -159,6 +163,15 @@ def publish_submission(
         fallback; M5 fails loud and stays out of the way.
     """
     records = load_submission_records(submission_id, home=home)
+    if isinstance(port, LocalFilesystemLivePaperPort):
+        folder = journal_home(home).absolute() / "submissions" / submission_id
+        with record_lock(folder):
+            current = load_submission_records(submission_id, home=home)
+            if current != records:
+                raise PublishLoadError(
+                    "Publication inputs changed. Inspect the current records and retry."
+                )
+            return port.publish(build_bundle(current))
     proxy = LivePaperProxy(port)
     return proxy.publish(
         submission_id=records.submission_id,

@@ -30,11 +30,15 @@ from scitex_agentic_journal._contracts import journal_schema, validate
 from scitex_agentic_journal._preprint import load_preprint
 from scitex_agentic_journal._records import (
     RecordError,
-    record_lock,
+    RecordNotFoundError,
     canonical_json,
+    is_submission_id,
     read_record,
+    read_submission_record,
+    record_lock,
     sha256_hex,
     submission_dir,
+    tidy_record,
     utcnow_iso,
     write_record,
 )
@@ -91,14 +95,21 @@ def _graph_nodes(report: dict[str, Any]) -> dict[str, set[str] | None]:
 def _lineage(intake: dict[str, Any], home: Path | None) -> str:
     seen = {intake["submission_id"]}
     current = intake
-    while current.get("supersedes"):
+    while current.get("supersedes") is not None:
         parent = current["supersedes"]
+        if not is_submission_id(parent):
+            raise RecordError(
+                f"invalid supersedes in intake.json for {current['submission_id']}: "
+                "expected aj- followed by 16 lowercase hexadecimal digits"
+            )
         if parent in seen:
-            break
+            raise RecordError(
+                f"submission lineage cycle at {parent}: check supersedes in intake.json"
+            )
         seen.add(parent)
         try:
             current = load_intake(parent, home=home)
-        except RecordError:
+        except RecordNotFoundError:
             return parent
     return current["submission_id"]
 
@@ -134,8 +145,8 @@ def file_review(
 
     intake = load_intake(submission_id, home=home)
     try:
-        load_preprint(submission_id, home=home)
-    except RecordError as e:
+        preprint = load_preprint(submission_id, home=home)
+    except RecordNotFoundError as e:
         raise ReviewRejectedError(
             [
                 f"{submission_id} is not a preprint yet; reviews are filed against preprints"
@@ -154,7 +165,9 @@ def file_review(
     producer_ids = {p["id"] for p in manifest["produced_by"]}
     author_names = {_norm(a["name"]) for a in manifest["authors"]}
     if _norm(ident.get("name")) in author_names:
-        problems.append(f"reviewer name {ident['name']!r} is an author of the submission")
+        problems.append(
+            f"reviewer name {ident['name']!r} is an author of the submission"
+        )
     if ident.get("orcid") and ident["orcid"] in author_orcids:
         problems.append(
             f"reviewer ORCID {ident['orcid']} is an author of the submission"
@@ -208,10 +221,33 @@ def file_review(
 
     record_dir = submission_dir(submission_id, home)
     with record_lock(record_dir):
-        return _record_review(
-            record_dir, intake, report, source, channel, findings, unverified,
-            home=home, now=now,
+        current = validate_bundle(bundle_path(submission_id, home=home))
+        if (
+            load_intake(submission_id, home=home) != intake
+            or load_preprint(submission_id, home=home) != preprint
+            or not current.ok
+            or current.manifest_sha256 != validation.manifest_sha256
+            or current.manifest_sha256 != intake.get("manifest_sha256")
+        ):
+            raise RecordError(
+                "Submission changed. Read the current preprint before filing again."
+            )
+        saved = _record_review(
+            record_dir,
+            intake,
+            report,
+            source,
+            channel,
+            findings,
+            unverified,
+            home=home,
+            now=now,
         )
+        # Only clean the files this filing has successfully reconciled.
+        review = record_dir / REVIEWS_DIR / f"{saved['review_id']}.json"
+        for path in (record_dir / REVIEWERS, review, record_dir / FINDINGS):
+            tidy_record(path)
+        return saved
 
 
 def _record_review(
@@ -228,27 +264,38 @@ def _record_review(
 ) -> dict[str, Any]:
     """Assign the pseudonym, write the review and update the ledger (under lock)."""
     submission_id = intake["submission_id"]
+    key = _identity_key(source)
+    review_id = (
+        "rv-" + sha256_hex(canonical_json({"report": report, "identity": key}))[:12]
+    )
+    review_path = record_dir / REVIEWS_DIR / f"{review_id}.json"
+    if review_path.exists():
+        saved = _read_review(review_path, submission_id)
+        try:
+            recovered = _prepare_ledger(
+                record_dir, _lineage(intake, home), saved, retry=True
+            )
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise RecordError(
+                f"cannot reconcile {review_path} with {FINDINGS}"
+            ) from exc
+        if recovered is not None:
+            write_record(record_dir / FINDINGS, recovered)
+        return saved
+
     reviewers_path = record_dir / REVIEWERS
     reviewers = (
         read_record(reviewers_path) if reviewers_path.exists() else {"by_identity": {}}
     )
-    key = _identity_key(source)
     pseudonym = reviewers["by_identity"].get(key, {}).get("pseudonym")
-    if pseudonym is None:
+    new_reviewer = pseudonym is None
+    if new_reviewer:
         pseudonym = f"r{len(reviewers['by_identity']) + 1}"
         reviewers["by_identity"][key] = {
             "pseudonym": pseudonym,
             "kind": source["kind"],
             "first_seen": utcnow_iso(now),
         }
-        write_record(reviewers_path, reviewers)
-
-    review_id = (
-        "rv-" + sha256_hex(canonical_json({"report": report, "identity": key}))[:12]
-    )
-    review_path = record_dir / REVIEWS_DIR / f"{review_id}.json"
-    if review_path.exists():
-        return read_record(review_path)
 
     round_no = report.get("round", 1)
     payload = {
@@ -271,25 +318,32 @@ def _record_review(
         "unverified_graph_nodes": unverified,
         "received_at": utcnow_iso(now),
     }
+    ledger = _prepare_ledger(record_dir, _lineage(intake, home), payload)
+    assert ledger is not None
+    if new_reviewer:
+        write_record(reviewers_path, reviewers)
     write_record(review_path, payload)
-    _update_ledger(
-        record_dir, _lineage(intake, home), pseudonym, review_id, round_no, payload
-    )
+    write_record(record_dir / FINDINGS, ledger)
     return payload
 
 
-def _update_ledger(
+def _prepare_ledger(
     record_dir: Path,
     lineage: str,
-    pseudonym: str,
-    review_id: str,
-    round_no: int,
     review: dict[str, Any],
-) -> None:
+    *,
+    retry: bool = False,
+) -> dict[str, Any] | None:
+    """Return a replacement ledger, or None for an already recorded retry."""
+    pseudonym = review["reviewer_pseudonym"]
+    review_id = review["review_id"]
+    round_no = review["round"]
     path = record_dir / FINDINGS
-    ledger = (
-        read_record(path) if path.exists() else {"lineage": lineage, "findings": {}}
-    )
+    exists = path.exists()
+    ledger = read_record(path) if exists else {"lineage": lineage, "findings": {}}
+    if ledger.get("lineage") != lineage:
+        raise RecordError(f"cannot reconcile {path}: different submission lineage")
+
     entries = []
     for f in review["claim_findings"]:
         if f.get("journal_filled"):
@@ -301,37 +355,77 @@ def _update_ledger(
         entries.append((anchor, f))
     for f in review["general_findings"]:
         entries.append((_anchor_general(f["location"]), f))
-    touched: set[str] = set()
-    for anchor, f in entries:
-        # One issue per (reviewer, anchor, dimension): two findings on the
-        # same claim about different dimensions stay separate.
-        anchor = f"{anchor}#{f.get('dimension') or 'unspecified'}"
+    prepared = []
+    for anchor, finding in entries:
+        anchor = f"{anchor}#{finding.get('dimension') or 'unspecified'}"
         key = sha256_hex(canonical_json([lineage, pseudonym, anchor]))
+        entry = {
+            "review_id": review_id,
+            "round": round_no,
+            "severity": finding["severity"],
+            "verdict": finding.get("verdict"),
+            "comment": finding["comment"],
+        }
+        prepared.append((key, anchor, finding, entry))
+
+    if retry and exists:
+        # Compare this review's history only. Later rounds may have changed current.
+        expected = {}
+        for key, anchor, _, entry in prepared:
+            expected.setdefault((key, anchor, pseudonym), []).append(entry)
+        recorded = {}
+        for key, item in ledger["findings"].items():
+            for comment in item["comments"]:
+                if comment["review_id"] == review_id:
+                    identity = (key, item["anchor"], item["reviewer_pseudonym"])
+                    recorded.setdefault(identity, []).append(comment)
+        if recorded == expected:
+            return None
+        if recorded:
+            raise RecordError(f"inconsistent comments for {review_id} in {path}")
+
+    touched: set[str] = set()
+    for key, anchor, f, entry in prepared:
         item = ledger["findings"].setdefault(
             key,
-            {"anchor": anchor, "reviewer_pseudonym": pseudonym, "comments": [],
-             "rounds": [], "issue": None},
+            {
+                "anchor": anchor,
+                "reviewer_pseudonym": pseudonym,
+                "comments": [],
+                "rounds": [],
+                "issue": None,
+            },
         )
         if key not in touched:
+            if retry and any(r >= round_no for r in item["rounds"]):
+                raise RecordError(
+                    f"cannot replay {review_id} over the same or later round in {path}"
+                )
             # The latest round's findings replace the item's current state.
             item["current"] = []
             touched.add(key)
-        entry = {"review_id": review_id, "round": round_no,
-                 "severity": f["severity"], "verdict": f.get("verdict"),
-                 "comment": f["comment"]}
         item["comments"].append(entry)
         item["current"].append(entry)
         if round_no not in item["rounds"]:
             item["rounds"].append(round_no)
         worst = max((c["severity"] for c in item["current"]), key=SEVERITY_ORDER.index)
-        item.update({
-            "severity": worst,
-            "dimension": f.get("dimension"),
-            "verdict": f.get("verdict"),
-            "packet_state": f.get("packet_state"),
-            "status": "open" if worst in OPEN_SEVERITIES else "noted",
-        })
-    write_record(path, ledger)
+        item.update(
+            {
+                "severity": worst,
+                "dimension": f.get("dimension"),
+                "verdict": f.get("verdict"),
+                "packet_state": f.get("packet_state"),
+                "status": "open" if worst in OPEN_SEVERITIES else "noted",
+            }
+        )
+    return ledger
+
+
+def _read_review(path: Path, submission_id: str) -> dict[str, Any]:
+    record = read_submission_record(path, submission_id)
+    if record.get("review_id") != path.stem:
+        raise RecordError(f"invalid {path}: expected review_id {path.stem}")
+    return record
 
 
 def list_reviews(
@@ -340,7 +434,7 @@ def list_reviews(
     folder = submission_dir(submission_id, home) / REVIEWS_DIR
     if not folder.is_dir():
         return []
-    return [read_record(p) for p in sorted(folder.glob("rv-*.json"))]
+    return [_read_review(p, submission_id) for p in sorted(folder.glob("rv-*.json"))]
 
 
 def load_findings(submission_id: str, *, home: Path | None = None) -> dict[str, Any]:

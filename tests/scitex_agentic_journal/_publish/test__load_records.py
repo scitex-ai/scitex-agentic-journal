@@ -13,7 +13,7 @@ from scitex_agentic_journal._publish import (
     load_submission_records,
 )
 
-from .._pipeline_helpers import SUBMISSION_ID, ready_to_publish
+from .._pipeline_helpers import SUBMISSION_ID, decided, ready_to_publish, write_gate1
 
 # ---------- happy path ------------------------------------------------------
 
@@ -80,6 +80,36 @@ def test_load_submission_records_threads_decision_record_id_from_decision(
     assert records.decision_record_id == written
 
 
+@pytest.mark.parametrize(
+    ("outer", "inner"),
+    [("other", SUBMISSION_ID), (SUBMISSION_ID, "other"), ("other", "other")],
+)
+def test_identifier_owner_mismatch(tmp_path, outer, inner):
+    # Arrange
+    path = decided(tmp_path) / "persistent_id.json"
+    payload = {
+        "submission_id": outer,
+        "persistent_id": "legacy",
+        "record": {"submission_id": inner, "persistent_id": "nested"},
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    # Act
+    refusal = pytest.raises(PublishLoadError, match="persistent_id.json.*submission_id")
+    # Assert
+    with refusal:
+        load_submission_records(SUBMISSION_ID, home=tmp_path)
+
+
+def test_identifier_owner_legacy_flat(tmp_path: Path) -> None:
+    # Arrange
+    path = decided(tmp_path) / "persistent_id.json"
+    path.write_text(json.dumps({"persistent_id": "legacy"}), encoding="utf-8")
+    # Act
+    records = load_submission_records(SUBMISSION_ID, home=tmp_path)
+    # Assert
+    assert records.persistent_id == "legacy"
+
+
 def test_load_submission_records_threads_persistent_id_through(
     tmp_path: Path,
 ) -> None:
@@ -101,7 +131,8 @@ def test_load_submission_records_raises_when_submission_dir_missing(
     # Arrange
     home = tmp_path / "home"
     # Act
-    ctx = pytest.raises(PublishLoadError, match="no persisted submission")
+    expected = "no persisted submission.*SCITEX_AGENTIC_JOURNAL_HOME"
+    ctx = pytest.raises(PublishLoadError, match=expected)
     # Assert
     with ctx:
         load_submission_records("sub_2026_06_13_unknown", home=home)
@@ -115,7 +146,8 @@ def test_load_submission_records_raises_when_gate1_missing(
     submission_dir = home / "submissions" / SUBMISSION_ID
     submission_dir.mkdir(parents=True)
     # Act
-    ctx = pytest.raises(PublishLoadError, match="missing its gate1.json")
+    expected = "missing its gate1.json.*original submission record"
+    ctx = pytest.raises(PublishLoadError, match=expected)
     # Assert
     with ctx:
         load_submission_records(SUBMISSION_ID, home=home)
@@ -126,9 +158,10 @@ def test_load_submission_records_raises_when_review_missing(
 ) -> None:
     # Arrange
     home = tmp_path / "home"
-    (ready_to_publish(home) / "review.json").unlink()
+    write_gate1(home)
     # Act
-    ctx = pytest.raises(PublishLoadError, match="missing its review.json")
+    expected = "missing its review.json.*live review.*placeholder"
+    ctx = pytest.raises(PublishLoadError, match=expected)
     # Assert
     with ctx:
         load_submission_records(SUBMISSION_ID, home=home)
@@ -186,6 +219,47 @@ def test_load_submission_records_raises_when_decision_verdict_is_revise(
         load_submission_records(SUBMISSION_ID, home=home)
 
 
+@pytest.mark.parametrize(
+    "name", ["gate1.json", "review.json", "decision.json", "persistent_id.json"]
+)
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [(b"\xff", "UTF-8"), (b"[" * 10000 + b"]" * 10000, "nested")],
+)
+def test_handoff_read_error_names_record(tmp_path, name, data, reason):
+    # Arrange
+    folder = decided(tmp_path)
+    (folder / name).write_bytes(data)
+    # Act
+    refusal = pytest.raises(PublishLoadError, match=f"{name}.*{reason}")
+    # Assert
+    with refusal:
+        load_submission_records(SUBMISSION_ID, home=tmp_path)
+
+
+def test_handoff_read_error_distinguishes_directory(tmp_path: Path) -> None:
+    # Arrange
+    folder = decided(tmp_path)
+    (folder / "persistent_id.json").mkdir()
+    # Act
+    expected = "persistent_id.json is not a regular file"
+    refusal = pytest.raises(PublishLoadError, match=expected)
+    # Assert
+    with refusal:
+        load_submission_records(SUBMISSION_ID, home=tmp_path)
+
+
+def test_handoff_read_error_preserves_missing_identifier_hint(tmp_path: Path) -> None:
+    # Arrange
+    decided(tmp_path)
+    # Act
+    expected = "missing its persistent_id.json.*already issued.*persist_persistent_id"
+    refusal = pytest.raises(PublishLoadError, match=expected)
+    # Assert
+    with refusal:
+        load_submission_records(SUBMISSION_ID, home=tmp_path)
+
+
 def test_load_submission_records_raises_when_gate1_is_invalid_json(
     tmp_path: Path,
 ) -> None:
@@ -206,12 +280,13 @@ def test_load_submission_records_raises_when_review_content_hash_missing(
 ) -> None:
     # Arrange
     home = tmp_path / "home"
-    submission_dir = ready_to_publish(home)
+    submission_dir = write_gate1(home)
     (submission_dir / "review.json").write_text(
         json.dumps({"submission_id": SUBMISSION_ID}), encoding="utf-8"
     )
     # Act
-    ctx = pytest.raises(PublishLoadError, match="content_hash")
+    expected = "content_hash.*live review.*placeholder"
+    ctx = pytest.raises(PublishLoadError, match=expected)
     # Assert
     with ctx:
         load_submission_records(SUBMISSION_ID, home=home)

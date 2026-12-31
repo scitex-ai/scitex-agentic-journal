@@ -20,6 +20,7 @@ from scitex_agentic_journal._records import (
     RecordError,
     canonical_json,
     read_record,
+    read_submission_record,
     sha256_hex,
     submission_sha256,
 )
@@ -43,7 +44,13 @@ def _folder(block: object, key: str) -> Path | None:
 def made_on(submission_dir: Path) -> dict[str, str]:
     """The three hashes of the submission as it is on disk now."""
     try:
-        gate1 = read_record(submission_dir / "gate1.json")
+        gate1 = read_submission_record(
+            submission_dir / "gate1.json", submission_dir.name
+        )
+        if gate1.get("gate") != "gate1" or gate1.get("verdict") != "pass":
+            raise RecordError(
+                f"{submission_dir / 'gate1.json'} is not a passing Gate-1 record."
+            )
         review = read_record(submission_dir / "review.json")
         block = gate1.get("submission")
         bundle_dir = _folder(block, "bundle_dir")
@@ -63,7 +70,17 @@ def made_on(submission_dir: Path) -> dict[str, str]:
 
 def check_submitted(submission_dir: Path, bound: dict[str, str]) -> None:
     """Raise unless the files are those ``submit`` recorded (when it did)."""
-    submitted = read_record(submission_dir / "gate1.json").get("assets_sha256")
+    try:
+        gate1 = read_submission_record(
+            submission_dir / "gate1.json", submission_dir.name
+        )
+    except RecordError as e:
+        raise BindingError(str(e)) from e
+    if bound["gate1"] != "sha256:" + sha256_hex(canonical_json(gate1)):
+        raise BindingError(
+            "the gate record changed while deciding; check it before retrying."
+        )
+    submitted = gate1.get("assets_sha256")
     if submitted is not None and bound["submission"] != f"sha256:{submitted}":
         raise BindingError(
             "the files of the submission changed since they were submitted; "
@@ -85,8 +102,14 @@ def check_made_on(submission_id: str, submission_dir: Path, record: object) -> N
         raise BindingError(f"{e}; {again}") from e
     for key, changed in _CHANGED.items():
         if bound[key] != now[key]:
+            advice = again
+            if key == "submission":
+                advice = (
+                    "restore the original files or submit the revision "
+                    "and obtain a new review before deciding again."
+                )
             raise BindingError(
-                f"{changed} after the decision on {submission_id}; {again}"
+                f"{changed} after the decision on {submission_id}; {advice}"
             )
 
 

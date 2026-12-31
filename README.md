@@ -57,7 +57,8 @@ From Python, a host reads the paper-level verdict for a persistent ID:
 ```python
 from scitex_agentic_journal import resolve_badge_for_paper
 
-badge = resolve_badge_for_paper("10.5281/zenodo.1234567")  # None if unknown
+badge = resolve_badge_for_paper("scitex-aj-20260613-sample-paper-a1b2c3")
+print(badge.status if badge else "No local decision found")
 ```
 
 ## Installation

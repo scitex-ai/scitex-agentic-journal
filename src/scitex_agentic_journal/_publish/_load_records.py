@@ -1,38 +1,21 @@
 """Load the on-disk records the publish hand-off needs.
 
-M5 ("publish hand-off") consumes four JSON files written by upstream
-stages under ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/``:
+The legacy handoff reads four files under
+``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/``.
 
-* ``gate1.json`` — written by ``scitex-agentic-journal submit`` (M1).
-  Carries the manuscript / bundle path. The ``LivePaperBundle`` needs
-  it as ``manuscript_dir``.
-* ``review.json`` — written by ``scitex-agentic-journal review`` (M2).
-  Its top-level ``content_hash`` (already prefixed ``sha256:``) is the
-  ``review_record_id`` the bundle references.
-* ``decision.json`` — written by ``scitex-agentic-journal decide``
-  (M3 — issue #7, lands in a sibling PR). Its top-level
-  ``content_hash`` is the ``decision_record_id`` and its ``verdict``
-  must be ``"accept"``. M5 refuses to publish anything else, and refuses
-  when the submission files, the review or the gate record are not those
-  the decision was made on (``_accepted.py``).
-* ``persistent_id.json`` — written by ``scitex-agentic-journal``
-  (M4 — issue #8, lands in a sibling PR). Carries the minted
-  ``persistent_id`` and the minter ``backend``.
+* ``gate1.json`` names the manuscript folder.
+* ``review.json`` supplies the review hash. A test placeholder cannot
+  support a decision.
+* ``decision.json`` supplies the decision hash. The acceptance must still
+  match the manuscript, review and gate record.
+* ``persistent_id.json`` supplies the previously issued identifier.
 
-The loader stays deliberately schema-loose w.r.t. M3 / M4: it reads
-the JSON as plain dicts so this PR does not import their Python types.
-Once #7 / #8 land, this stays compatible because both modules write
-the exact keys we read here.
-
-No silent fallback: each missing or malformed record raises a
-:class:`PublishLoadError` whose message points at the upstream command
-that produces it.
+Missing or unreadable records raise :class:`PublishLoadError`. A missing
+file and a file that cannot be read require different recovery steps.
 """
 
 from __future__ import annotations
 
-import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,15 +23,20 @@ from scitex_agentic_journal._publish._accepted import (
     NotAcceptedError,
     accepted_decision,
 )
+from scitex_agentic_journal._records import (
+    RecordError,
+    RecordNotFoundError,
+    journal_home,
+    persistent_id_for,
+    read_record,
+)
 
 
 class PublishLoadError(Exception):
     """A record required by ``publish`` is missing, unreadable, or has
     the wrong shape.
 
-    Every raise call carries an actionable message naming the offending
-    file and the upstream command that produces it, so the operator
-    can fix the gap with one command.
+    Read errors name the affected file and the reason the read failed.
     """
 
 
@@ -83,29 +71,14 @@ class PublishRecords:
     persistent_id: str
 
 
-def _submission_home() -> Path:
-    """Mirror the home-resolution in `_submit._persist` / `_review._persist`."""
-    explicit = os.environ.get("SCITEX_AGENTIC_JOURNAL_HOME")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    return Path.home() / ".scitex" / "agentic-journal"
-
-
-def _read_json(path: Path, *, missing_msg: str, role: str) -> dict:
-    """Read a record file as JSON. Raise :class:`PublishLoadError` on any failure."""
-    if not path.is_file():
-        raise PublishLoadError(missing_msg)
+def _read_json(path: Path, *, missing_msg: str) -> dict:
+    """Keep the recovery hint only for a missing record."""
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        raise PublishLoadError(
-            f"{role} at {path} is not valid JSON: {e}"
-        ) from e
-    if not isinstance(payload, dict):
-        raise PublishLoadError(
-            f"{role} at {path} root is not a JSON object."
-        )
-    return payload
+        return read_record(path)
+    except RecordNotFoundError as e:
+        raise PublishLoadError(missing_msg) from e
+    except RecordError as e:
+        raise PublishLoadError(str(e)) from e
 
 
 def load_submission_records(
@@ -131,12 +104,12 @@ def load_submission_records(
         verdict is not ``"accept"``, or the decision was made on other
         files or records than there are now.
     """
-    root = home if home is not None else _submission_home()
+    root = journal_home(home)
     submission_dir = root / "submissions" / submission_id
     if not submission_dir.is_dir():
         raise PublishLoadError(
-            f"no persisted submission at {submission_dir} — run "
-            "`scitex-agentic-journal submit` first."
+            f"no persisted submission at {submission_dir}. "
+            "Check the submission ID and SCITEX_AGENTIC_JOURNAL_HOME."
         )
 
     # ----- gate1.json (manuscript / bundle dir) -----------------------------
@@ -145,15 +118,14 @@ def load_submission_records(
         gate1_path,
         missing_msg=(
             f"submission {submission_id} is missing its gate1.json "
-            f"({gate1_path}) — re-run `scitex-agentic-journal submit`."
+            f"({gate1_path}). Check the original submission record."
         ),
-        role="gate1.json",
     )
     submission_block = gate1.get("submission")
     if not isinstance(submission_block, dict):
         raise PublishLoadError(
             f"gate1.json at {gate1_path} is missing its 'submission' "
-            "block — it was not produced by the M1 orchestrator."
+            "block. Check the original submission record."
         )
     bundle_dir_raw = submission_block.get("bundle_dir")
     if not isinstance(bundle_dir_raw, str):
@@ -165,19 +137,22 @@ def load_submission_records(
 
     # ----- review.json (review_record_id = content_hash) --------------------
     review_path = submission_dir / "review.json"
+    review_hint = (
+        "Restore the original live review or obtain a live review for this version. "
+        "The default review command writes a test placeholder."
+    )
     review = _read_json(
         review_path,
         missing_msg=(
             f"submission {submission_id} is missing its review.json "
-            f"({review_path}) — run `scitex-agentic-journal review` first."
+            f"({review_path}). {review_hint}"
         ),
-        role="review.json",
     )
     review_record_id = review.get("content_hash")
     if not isinstance(review_record_id, str) or not review_record_id:
         raise PublishLoadError(
             f"review.json at {review_path} is missing its top-level "
-            "'content_hash' — re-run `scitex-agentic-journal review`."
+            f"'content_hash'. {review_hint}"
         )
 
     # ----- decision.json (it must accept what is there now) -----------------
@@ -186,28 +161,22 @@ def load_submission_records(
     except NotAcceptedError as e:
         raise PublishLoadError(f"cannot be published: {e}") from e
 
-    # ----- persistent_id.json (minted id from M4) ---------------------------
+    # ----- persistent_id.json (stored identifier) ---------------------------
     persistent_id_path = submission_dir / "persistent_id.json"
     minted = _read_json(
         persistent_id_path,
         missing_msg=(
             f"submission {submission_id} is missing its "
-            f"persistent_id.json ({persistent_id_path}) — the M4 "
-            "minting step must run before `publish`."
+            f"persistent_id.json ({persistent_id_path}). Check whether an "
+            "identifier was already issued. If so, restore the original file "
+            "or call persist_persistent_id with the original PersistentId object."
         ),
-        role="persistent_id.json",
     )
-    # Same pattern as ``decision.json``: the M4 persister wraps
-    # the typed record under a ``record:`` block so ``persistent_id``
-    # is nested. Read there first, top-level fall back for the M5
-    # pre-M4 synthetic mocks.
-    record_block = minted.get("record") if isinstance(minted.get("record"), dict) else None
-    persistent_id = None
-    if record_block is not None:
-        persistent_id = record_block.get("persistent_id")
-    if not isinstance(persistent_id, str) or not persistent_id:
-        persistent_id = minted.get("persistent_id")
-    if not isinstance(persistent_id, str) or not persistent_id:
+    try:
+        persistent_id = persistent_id_for(minted, submission_id)
+    except RecordError as e:
+        raise PublishLoadError(f"invalid {persistent_id_path}: {e}") from e
+    if persistent_id is None:
         raise PublishLoadError(
             f"persistent_id.json at {persistent_id_path} is missing "
             "its 'persistent_id' string."
