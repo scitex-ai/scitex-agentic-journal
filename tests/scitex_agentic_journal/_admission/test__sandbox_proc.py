@@ -9,7 +9,6 @@ from __future__ import annotations
 import sys
 
 from scitex_agentic_journal._admission._sandbox_proc import (
-    cgroup_delegation,
     host_env,
     run_limited,
 )
@@ -52,10 +51,10 @@ def test_disk_cap_kills_a_phase_that_writes_too_much(tmp_path):
     assert res["disk_exceeded"] is True
 
 
-def test_cgroup_delegation_states_a_reason():
+def test_cgroup_delegation_states_a_reason(cgroup_status):
     # Arrange
-    probe = cgroup_delegation
+    enforced, reason = cgroup_status
     # Act
-    enforced, reason = probe()
+    explanation = reason.strip()
     # Assert
-    assert isinstance(enforced, bool) and reason
+    assert isinstance(enforced, bool) and explanation
