@@ -4,7 +4,7 @@ All notable changes to `scitex-agentic-journal` are documented in this file.
 
 ## [Unreleased]
 
-## [0.8.0] — Pending
+## [0.8.0] - 2027-01-01
 
 ### Added
 
