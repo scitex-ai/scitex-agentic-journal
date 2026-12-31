@@ -1,0 +1,19 @@
+SciTeX Agentic Journal includes the following unmodified JSON schemas in
+scitex_agentic_journal/_contracts/vendor/scitex-clew/. The accompanying
+VENDORED.json records each original path and SHA-256 digest.
+
+SciTeX Clew v0.36.0 (6ebb780f7a5c1813c8445f8829ea8ba740cdaf62) — Copyright (C) 2024–2026 Yusuke Watanabe — AGPL-3.0-only
+
+- evidence-bundle.schema.1.0.0.json
+- rerun-report.schema.1.0.0.json
+- rerun-report.schema.1.1.0.json
+
+SciTeX Clew v0.70.0 (b362981bc36c1c3d52a87a4569f38a394502a3dd) — Copyright (C) 2024–2026 Yusuke Watanabe — AGPL-3.0-only
+
+- evidence-bundle.schema.1.1.0.json
+- rerun-report.schema.1.2.0.json
+- rerun-report.schema.1.3.0.json
+
+These schemas are distributed WITHOUT ANY WARRANTY, including the implied
+warranties of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE for the full GNU Affero General Public License, version 3.

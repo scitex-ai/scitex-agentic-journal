@@ -125,3 +125,22 @@ def test_a_bundle_of_the_current_version_validates(bundle):
     errors = contract_errors(bundle, "evidence-bundle")
     # Assert
     assert errors == []
+
+
+@pytest.mark.parametrize("ref,commit", [FIRST, CURRENT])
+def test_notice_lists_each_unchanged_clew_schema_by_release(ref, commit):
+    # Arrange
+    root = REPO_TESTS.parent
+    vendor = root / "src/scitex_agentic_journal/_contracts/vendor/scitex-clew"
+    files = json.loads((vendor / "VENDORED.json").read_text())["files"]
+    expected = sorted(name for name, row in files.items() if row["ref"] == ref)
+    header = (
+        f"SciTeX Clew {ref} ({commit}) — "
+        "Copyright (C) 2024–2026 Yusuke Watanabe — AGPL-3.0-only"
+    )
+    # Act
+    notice = (root / "docs/NOTICE").read_text(encoding="utf-8")
+    section = notice.partition(header)[2].split("SciTeX Clew", 1)[0]
+    listed = [line[2:] for line in section.splitlines() if line.startswith("- ")]
+    # Assert
+    assert (sorted(listed), "WITHOUT ANY WARRANTY" in notice) == (expected, True)

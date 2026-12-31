@@ -9,7 +9,7 @@ version = "0.8.0"
 description = "Check submission evidence and file existing review reports."
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "docs/NOTICE"]
 requires-python = ">=3.10"
 authors = [
     { name = "Yusuke Watanabe", email = "noreply@scitex.ai" },
