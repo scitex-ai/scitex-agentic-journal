@@ -103,20 +103,30 @@ def arrange(row, tmp):
 
 
 @pytest.mark.parametrize("row", ROWS)
-@pytest.mark.parametrize("stage", STAGES)
-def test_saves(tmp_path, row, stage):
+@pytest.mark.parametrize("stage", STAGES[:-1])
+def test_retry_completes_interrupted_submission(tmp_path, row, stage):
+    # Arrange
+    save, _, snapshot = arrange(row, tmp_path)
+    interrupt(save, ROWS[row], stage)
+    # Act
+    save()
+    # Assert
+    assert _complete(tmp_path, row, snapshot(), snapshot)
+
+
+@pytest.mark.parametrize("row", ROWS)
+def test_competing_submission_preserves_newer_save(tmp_path, row):
     # Arrange
     save, newer, snapshot = arrange(row, tmp_path)
     # Act
-    if stage == "competing":
-        expected = overtake(save, newer, snapshot)
-    else:
-        interrupt(save, ROWS[row], stage)
-        save()
-        expected = snapshot()
+    expected = overtake(save, newer, snapshot)
     # Assert
+    assert _complete(tmp_path, row, expected, snapshot)
+
+
+def _complete(tmp_path, row, expected, snapshot):
     debris = [p for p in tmp_path.rglob(".*") if p.name != ".lock"]
-    assert (
+    return (
         expected
         and snapshot() == expected
         and not debris
@@ -139,10 +149,13 @@ def test_partial_copy_preserves_unrelated_content(tmp_path, foreign):
     # Act
     from scitex_agentic_journal._records import RecordError
 
-    with pytest.raises(RecordError, match="administrator"):
+    reason = ""
+    try:
         submit_bundle(source, home=tmp_path)
+    except RecordError as exc:
+        reason = str(exc)
     # Assert
-    assert target.read_bytes() == b"unrelated"
+    assert "administrator" in reason and target.read_bytes() == b"unrelated"
 
 
 def test_author_file_is_not_a_seal_temporary(tmp_path):

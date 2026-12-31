@@ -147,8 +147,10 @@ def test_partial_save_names_the_retained_admission(interrupted_admission):
 def test_partial_save_blocks_the_previous_pass(interrupted_admission, tmp_path):
     # Arrange
     folder, _, _ = interrupted_admission
-    # Act / Assert
-    with pytest.raises(RecordError, match="conflicts with"):
+    # Act
+    expected_error = pytest.raises(RecordError, match="conflicts with")
+    # Assert
+    with expected_error:
         load_admission(folder.name, home=tmp_path)
 
 

@@ -32,8 +32,10 @@ def test_directory_at_record_path_is_not_a_missing_record(tmp_path):
     # Arrange
     path = tmp_path / "intake.json"
     path.mkdir()
-    # Act / Assert
-    with pytest.raises(RecordError, match="not a regular file"):
+    # Act
+    expected_error = pytest.raises(RecordError, match="not a regular file")
+    # Assert
+    with expected_error:
         read_record(path)
 
 

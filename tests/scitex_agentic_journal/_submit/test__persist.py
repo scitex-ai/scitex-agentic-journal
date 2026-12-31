@@ -62,13 +62,13 @@ def _make_verdict(bundle_dir: Path) -> Gate1Verdict:
     )
 
 
-def test_literal_journal_folder_keeps_review_inputs(tmp_path: Path, monkeypatch):
+def test_literal_journal_folder_keeps_review_inputs(tmp_path: Path, process):
     # Arrange
     from scitex_agentic_journal._review._local_adapter import _gate1_claim_triage
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("HOME", str(tmp_path / "user"))
-    monkeypatch.setenv("SCITEX_AGENTIC_JOURNAL_HOME", "./~/journal")
+    process.chdir(tmp_path)
+    process.environ["HOME"] = str(tmp_path / "user")
+    process.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = "./~/journal"
     verdict = _make_verdict(tmp_path / "bundle")
     expected = Path.cwd() / "~" / "journal" / "submissions"
     # Act
@@ -78,13 +78,13 @@ def test_literal_journal_folder_keeps_review_inputs(tmp_path: Path, monkeypatch)
     assert saved.record_dir.parent == expected and triage == (("claim-A",), ())
 
 
-def test_submit_relative_home_returns_absolute_receipt(tmp_path: Path, monkeypatch):
+def test_submit_relative_home_returns_absolute_receipt(tmp_path: Path, process):
     # Arrange
-    monkeypatch.chdir(tmp_path)
+    process.chdir(tmp_path)
     verdict = _make_verdict(tmp_path / "bundle")
     # Act
     saved = persist_verdict(verdict, home=Path("home"), now=_FIXED_TIME)
-    monkeypatch.chdir(tmp_path / "home")
+    process.chdir(tmp_path / "home")
     # Assert
     assert (
         saved.record_dir == saved.record_path.parent
@@ -94,16 +94,16 @@ def test_submit_relative_home_returns_absolute_receipt(tmp_path: Path, monkeypat
 
 
 def test_persist_verdict_relative_folders_survive_directory_change(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, process
 ) -> None:
     # Arrange
-    monkeypatch.chdir(tmp_path)
+    process.chdir(tmp_path)
     verdict = _make_verdict(Path("bundle"))
     paper = Path.cwd() / "bundle" / "paper.tex"
     paper.write_text("Example paper.", encoding="utf-8")
     # Act
     saved = persist_verdict(verdict, home=tmp_path / "home", now=_FIXED_TIME)
-    monkeypatch.chdir(saved.record_dir)
+    process.chdir(saved.record_dir)
     record = json.loads(saved.record_path.read_text(encoding="utf-8"))
     folders = (
         record["submission"]["bundle_dir"],

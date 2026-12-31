@@ -309,8 +309,10 @@ def test_parse_verification_payload_reports_position_without_output() -> None:
     # Arrange
     payload = '{"title": "sample-title",\n  invalid}'
     message = r"(?s)^(?!.*sample-title).*line 2, column 3.*stdout"
-    # Act / Assert
-    with pytest.raises(GateFailure, match=message):
+    # Act
+    expected_error = pytest.raises(GateFailure, match=message)
+    # Assert
+    with expected_error:
         _parse_verification_payload(payload)
 
 
@@ -329,8 +331,10 @@ def test_parse_verification_payload_explains_format(
 ) -> None:
     # Arrange
     message = rf"(?s)^(?!.*sample-title).*clew dag --claims --json.*{expected}"
-    # Act / Assert
-    with pytest.raises(GateFailure, match=message):
+    # Act
+    expected_error = pytest.raises(GateFailure, match=message)
+    # Assert
+    with expected_error:
         _parse_verification_payload(json.dumps(payload))
 
 
@@ -409,8 +413,9 @@ def test_clew_launch_permission_error(tmp_path: Path) -> None:
     binary = tmp_path / "clew"
     binary.write_text("unavailable", encoding="utf-8")
     binary.chmod(0o600)
-    # Act / Assert
+    # Act
     guidance = r"clew_dag.*cannot start `clew dag --claims --json`.*permissions"
+    # Assert
     with pytest.raises(GateFailure, match=guidance):
         _run_clew_dag_verify(str(binary), tmp_path, timeout_s=1)
 
@@ -732,8 +737,9 @@ def test_clew_unverified_results_show_ids_and_next_step(
     # Arrange
     bundle = _make_clew_project(tmp_path / "bundle")
     shim = _write_clew_shim(tmp_path, stdout_payload=json.dumps(payload))
-    # Act / Assert
+    # Act
     guidance = r"0 of 2 results as verified.*a1, b2.*clew dag --claims --json"
+    # Assert
     with pytest.raises(GateFailure, match=guidance):
         verify_clew_dag(bundle, clew_bin=str(shim))
 
@@ -789,8 +795,10 @@ def test_verify_clew_dag_non_utf8_output(tmp_path: Path, fd: int) -> None:
         encoding="utf-8",
     )
     binary.chmod(0o700)
-    # Act / Assert
-    with pytest.raises(GateFailure, match=r"clew_dag.*UTF-8"):
+    # Act
+    expected_error = pytest.raises(GateFailure, match=r"clew_dag.*UTF-8")
+    # Assert
+    with expected_error:
         verify_clew_dag(bundle, clew_bin=str(binary))
 
 
@@ -799,8 +807,10 @@ def test_verify_clew_dag_blank_output(tmp_path: Path, output: str, code: int) ->
     # Arrange
     bundle = _make_clew_project(tmp_path / "bundle")
     shim = _write_clew_shim(tmp_path, stdout_payload=output, exit_code=code)
-    # Act / Assert
-    with pytest.raises(GateFailure, match=rf"no output.*returncode={code}.*stderr"):
+    # Act
+    expected_error = pytest.raises(GateFailure, match=rf"no output.*returncode={code}.*stderr")
+    # Assert
+    with expected_error:
         verify_clew_dag(bundle, clew_bin=str(shim))
 
 

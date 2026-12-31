@@ -64,8 +64,10 @@ def test_load_submission_raises_when_manifest_file_is_missing(
 def test_load_submission_reports_manifest_directory(tmp_path: Path) -> None:
     # Arrange
     (tmp_path / MANIFEST_FILENAME).mkdir()
-    # Act / Assert
-    with pytest.raises(SubmissionLoadError, match=r"bundle\.yaml.*regular file"):
+    # Act
+    expected_error = pytest.raises(SubmissionLoadError, match=r"bundle\.yaml.*regular file")
+    # Assert
+    with expected_error:
         load_submission(tmp_path)
 
 
@@ -94,8 +96,10 @@ def test_load_submission_raises_when_manifest_is_invalid_yaml(
 def test_load_submission_reports_invalid_yaml_date(tmp_path: Path) -> None:
     # Arrange
     bundle = _write_manifest(tmp_path / "bundle", "date: 2024-02-31\n")
-    # Act / Assert
-    with pytest.raises(SubmissionLoadError, match=r"bundle\.yaml.*dates"):
+    # Act
+    expected_error = pytest.raises(SubmissionLoadError, match=r"bundle\.yaml.*dates")
+    # Assert
+    with expected_error:
         load_submission(bundle)
 
 
@@ -166,8 +170,10 @@ def test_load_submission_raises_when_required_value_is_empty_string(
 def test_required_field_guidance(tmp_path: Path, body: str, guidance: str) -> None:
     # Arrange
     bundle = _write_manifest(tmp_path / "bundle", body)
-    # Act / Assert
-    with pytest.raises(SubmissionLoadError, match=guidance):
+    # Act
+    expected_error = pytest.raises(SubmissionLoadError, match=guidance)
+    # Assert
+    with expected_error:
         load_submission(bundle)
 
 
@@ -224,8 +230,9 @@ def test_invalid_clew_path_explains_default(tmp_path: Path, setting: str) -> Non
         f"clew_project_path: {setting}\n"
     )
     bundle = _write_manifest(tmp_path / "bundle", body)
-    # Act / Assert
+    # Act
     guidance = r"^(?!.*sample-path).*clew_project_path.*Omit.*bundle folder"
+    # Assert
     with pytest.raises(SubmissionLoadError, match=guidance):
         load_submission(bundle)
 

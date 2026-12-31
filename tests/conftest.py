@@ -13,6 +13,26 @@ from click.testing import CliRunner
 
 
 @pytest.fixture
+def process():
+    """Exercise real directory and environment changes, then restore the caller."""
+    working_directory = Path.cwd()
+    keys = (
+        "HOME", "SCITEX_DIR", "SCITEX_AGENTIC_JOURNAL_HOME",
+        "SCITEX_AGENTIC_JOURNAL_EXAMPLE_BUNDLE", "SCITEX_AGENTIC_JOURNAL_PROJECTS_DIR",
+    )
+    original = {key: os.environ.get(key) for key in keys}
+    try:
+        yield os
+    finally:
+        os.chdir(working_directory)
+        for key, value in original.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+@pytest.fixture
 def split_runner(tmp_path):
     """Capture stdout and stderr independently on all supported Click versions."""
     # Click 8.2 removed mix_stderr and always captures both streams.

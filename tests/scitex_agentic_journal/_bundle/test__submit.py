@@ -139,8 +139,10 @@ def test_changed_byte_without_receipt_requires_recovery(tmp_path, relative):
     saved = copy_reference_bundle(bundle_path(sid, home=home))
     paper = saved / relative
     paper.write_bytes(paper.read_bytes() + b" ")
-    # Act / Assert
-    with pytest.raises(RecordError, match="administrator"):
+    # Act
+    expected_error = pytest.raises(RecordError, match="administrator")
+    # Assert
+    with expected_error:
         submit_bundle(REFERENCE_BUNDLE, home=home)
 
 
@@ -202,8 +204,10 @@ def test_unrelated_file_still_blocks_recovery(tmp_path, name):
     saved = copy_reference_bundle(bundle_path(sid, home=tmp_path))
     extra = saved.parent / name
     extra.write_bytes(b"keep")
-    # Act / Assert
-    with pytest.raises(RecordError, match="administrator"):
+    # Act
+    expected_error = pytest.raises(RecordError, match="administrator")
+    # Assert
+    with expected_error:
         submit_bundle(REFERENCE_BUNDLE, home=tmp_path)
 
 
@@ -212,8 +216,10 @@ def test_matching_name_on_directory_still_blocks_recovery(tmp_path):
     sid = validate_bundle(REFERENCE_BUNDLE).submission_id
     saved = copy_reference_bundle(bundle_path(sid, home=tmp_path))
     (saved.parent / ".intake-abc_0123").mkdir()
-    # Act / Assert
-    with pytest.raises(RecordError, match="administrator"):
+    # Act
+    expected_error = pytest.raises(RecordError, match="administrator")
+    # Assert
+    with expected_error:
         submit_bundle(REFERENCE_BUNDLE, home=tmp_path)
 
 
