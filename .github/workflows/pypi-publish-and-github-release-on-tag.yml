@@ -109,12 +109,7 @@ jobs:
         run: python -m pip install detect-secrets==1.5.0
 
       - name: Scan tracked source files
-        run: |
-          set -euo pipefail
-          if ! git ls-files -z | xargs -0 detect-secrets-hook -n -c 2 >/dev/null 2>&1; then
-            echo "::error::Secret scan failed for tracked files"
-            exit 1
-          fi
+        run: python .github/check_distribution.py . git
 
       - name: Scan wheel and source distribution
         run: |
@@ -131,15 +126,11 @@ jobs:
           python -m zipfile -e "${wheels[0]}" "$scan_dir/wheel"
           mkdir "$scan_dir/source"
           tar -xzf "${sources[0]}" -C "$scan_dir/source"
-          cd "$scan_dir"
           for tree in wheel source; do
-            # Stay offline (-n) and keep possible matches out of public logs.
-            find "$tree" -type f -print0 > "$tree.list"
-            if [[ ! -s "$tree.list" ]] || ! xargs -0 detect-secrets-hook -n -c 2 < "$tree.list" >/dev/null 2>&1; then
-              echo "::error::Secret scan failed for $tree"
-              exit 1
-            fi
+            test -n "$(find "$scan_dir/$tree" -type f -print -quit)"
           done
+          python .github/check_distribution.py "$scan_dir/wheel" wheel
+          python .github/check_distribution.py "$scan_dir/source" sdist
 
       - uses: actions/upload-artifact@v4
         with:
