@@ -35,6 +35,56 @@ def _write_bundle(
     return bundle
 
 
+def test_legacy_submit_help_explains_record_and_retry() -> None:
+    # Arrange
+    from scitex_agentic_journal._submit._persist import GATE1_RECORD_FILENAME
+
+    runner = CliRunner()
+    # Act
+    result = runner.invoke(cli_main, ["submit", "--help"])
+    text = " ".join(result.output.split())
+    lines = [line.strip() for line in result.output.splitlines()]
+    # Assert
+    assert (
+        result.exit_code == 0
+        and "SCITEX_AGENTIC_JOURNAL_HOME" in text
+        and "~/.scitex/agentic-journal" in text
+        and f"submissions/<id>/{GATE1_RECORD_FILENAME}" in text
+        and "before retrying" in text
+        and "scitex-agentic-journal submit ./paper/" in lines
+        and any(line.startswith("GATE-1 PASS submission_id=") for line in lines)
+    ), result.output
+
+
+def test_submit_reports_blocked_record_store(
+    tmp_path: Path, monkeypatch_home: Path
+) -> None:
+    from click import ClickException
+
+    from scitex_agentic_journal._cli._submit import _save_verdict
+    from scitex_agentic_journal._gate1 import ClewVerification, OrcidRecord
+    from scitex_agentic_journal._submit import Gate1Verdict, Submission
+
+    # Arrange
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    monkeypatch_home.mkdir()
+    (monkeypatch_home / "submissions").touch()
+    verdict = Gate1Verdict(
+        Submission(bundle, "sample", "https://example.org/code", bundle),
+        OrcidRecord("sample", None, None, None),
+        "abc123",
+        "Sample",
+        ClewVerification(bundle, green_claims=("a",), total_claims=1),
+    )
+    expected = r"SCITEX_AGENTIC_JOURNAL_HOME.*gate1\.json"
+    # Act
+    expected_error = pytest.raises(ClickException, match=expected)
+    # Assert
+    with expected_error:
+        _save_verdict(verdict)
+
+
 def test_submit_exits_nonzero_when_bundle_dir_does_not_exist(tmp_path: Path) -> None:
     # Arrange
     runner = CliRunner()
@@ -55,6 +105,42 @@ def test_submit_exits_nonzero_when_bundle_manifest_is_missing(
     result = runner.invoke(cli_main, ["submit", str(bundle)])
     # Assert
     assert result.exit_code != 0
+
+
+def test_submit_reports_yaml_location_without_source(
+    tmp_path: Path, split_runner: CliRunner
+) -> None:
+    # Arrange
+    (tmp_path / MANIFEST_FILENAME).write_text(
+        "orcid_id: example\n\ttitle: sample-title\n", encoding="utf-8"
+    )
+    # Act
+    result = split_runner.invoke(cli_main, ["submit", str(tmp_path)])
+    # Assert
+    assert (
+        result.exit_code == 1
+        and "bundle.yaml" in result.stderr
+        and "line 2, column 1" in result.stderr
+        and "sample-title" not in result.stderr
+        and not result.stdout
+    ), result.output
+
+
+def test_submit_reports_manifest_encoding(
+    tmp_path: Path, split_runner: CliRunner
+) -> None:
+    # Arrange
+    (tmp_path / MANIFEST_FILENAME).write_bytes(b"title: \xff")
+    # Act
+    result = split_runner.invoke(cli_main, ["submit", str(tmp_path)])
+    # Assert
+    assert (
+        result.exit_code == 1
+        and not result.stdout
+        and "bundle.yaml" in result.stderr
+        and "UTF-8" in result.stderr
+        and "Traceback" not in result.stderr
+    ), result.output
 
 
 def test_submit_exits_nonzero_when_orcid_id_is_malformed(tmp_path: Path) -> None:

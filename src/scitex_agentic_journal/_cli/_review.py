@@ -41,21 +41,18 @@ def register_review_command(main_group: click.Group) -> None:
         adapter_name: str,
         prompts_version: str,
     ) -> None:
-        """Run a single reviewer-agent against a persisted submission.
+        """Write a placeholder for a legacy test submission.
 
-        Loads ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/gate1.json``
-        (written by M1 / ``submit``), builds the typed inputs the
-        reviewer agent expects, runs the selected adapter through
-        every sub-report of the ARA rubric, hashes the result, and
-        writes ``review.json`` next to the Gate-1 record. On success
-        prints ``REVIEW DONE submission_id=... adapter=...
-        content_hash=...`` so a downstream caller can pin the exact
-        review by hash.
+        The default adapter reads gate1.json and creates a placeholder.
+        It never replaces review.json. No model runs. The decide command rejects
+        this placeholder. The bundled Qwen adapter is a stub.
+
+        REVIEW DONE means the test record was saved. For a saved preprint
+        use reviews ingest to file an existing report.
 
         Example:
 
           $ scitex-agentic-journal review sub_2026_06_13_abc123
-          $ scitex-agentic-journal review sub_... --adapter local
         """
         # Imports are deferred so the help epilog renders without
         # the (currently large) `_review` subpackage import cost.
@@ -86,7 +83,28 @@ def register_review_command(main_group: click.Group) -> None:
             # ClickException so the operator sees one structured line
             # instead of a Python traceback.
             raise click.ClickException(str(e)) from e
-        persisted = persist_review(record)
+        try:
+            persisted = persist_review(record)
+        except OSError as e:
+            if isinstance(e, FileExistsError) and e.filename2:
+                from pathlib import Path
+
+                if Path(e.filename2).is_dir():
+                    raise click.ClickException(
+                        "review.json is a directory. Check the record path and "
+                        "write access before retrying."
+                    ) from e
+                raise click.ClickException(
+                    "review.json already exists. The placeholder was not saved. "
+                    "Check the existing record or use a fresh test submission."
+                ) from e
+            raise click.ClickException(
+                f"Could not confirm saving review.json ({e.strerror or e}). "
+                "Check free space, write access and the existing record "
+                "before retrying."
+            ) from e
+        if record.adapter_mode == "stub":
+            click.echo("Test placeholder saved. No AI model ran.", err=True)
         click.echo(
             f"REVIEW DONE submission_id={persisted.submission_id} "
             f"adapter={adapter.adapter_name} "

@@ -40,6 +40,8 @@ sub-package only exposes the standalone import path during alpha.
 - [02_quick-start.md](02_quick-start.md) — five-minute tour: ORCID + code repo + Clew DAG end-to-end
 - [03_python-api.md](03_python-api.md) — public Python surface (`_gate1`, `_orcid`, `_ports`, `_publish`, `_review`, `_django`, `_mcp`)
 - [04_cli-reference.md](04_cli-reference.md) — every console-script subcommand
+- [05_tickets.md](05_tickets.md) — Review tickets
+- [06_discovery.md](06_discovery.md) — MCP and Python API discovery
 
 ### Domain leaves (10–19)
 

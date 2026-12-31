@@ -13,6 +13,22 @@ from __future__ import annotations
 import click
 
 
+def _save_verdict(verdict):
+    from scitex_agentic_journal._submit import SubmissionLoadError, persist_verdict
+
+    try:
+        return persist_verdict(verdict)
+    except SubmissionLoadError as e:
+        raise click.ClickException(str(e)) from e
+    except OSError as e:
+        raise click.ClickException(
+            f"Could not confirm submission storage ({e.strerror or e}). "
+            "Check space and write access under SCITEX_AGENTIC_JOURNAL_HOME "
+            "(default ~/.scitex/agentic-journal). Look for a new "
+            "submissions/<id>/gate1.json before submitting again."
+        ) from e
+
+
 def register_submit_command(main_group: click.Group) -> None:
     """Attach the ``submit`` subcommand to ``main_group``."""
 
@@ -29,26 +45,26 @@ def register_submit_command(main_group: click.Group) -> None:
     def submit(bundle_dir: str, allow_local_repositories: bool) -> None:
         """Submit a manuscript bundle through Gate-1.
 
-        Loads ``<bundle>/bundle.yaml``, runs the three structural
-        checks (ORCID #2, code-repo #3, Clew DAG #4) in declared
-        order, persists the verdict under
-        ``$SCITEX_AGENTIC_JOURNAL_HOME/submissions/<id>/``, and
-        prints ``GATE-1 PASS submission_id=...`` on success.
+        Read bundle.yaml and check the ORCID, code repository and Clew
+        project in order. A failed check prints GATE-1 FAIL to stderr
+        and exits with code 1. After saving the results, the command
+        prints GATE-1 PASS and the submission ID.
 
-        On any structural failure prints a single-line ``GATE-1 FAIL
-        [<check>]: <reason> -- <detail>`` and exits non-zero, with no
-        Python traceback.
+        Look for submissions/<id>/gate1.json under SCITEX_AGENTIC_JOURNAL_HOME
+        (default ~/.scitex/agentic-journal). Keep the original folders in
+        place for review. If the save fails, check for a matching
+        record before retrying to avoid a duplicate.
 
-        Example:
+        Example command and output
 
-          $ scitex-agentic-journal submit ./paper/
-          GATE-1 PASS submission_id=sub_2026_06_13_abc123
+        \b
+        scitex-agentic-journal submit ./paper/
+        GATE-1 PASS submission_id=sub_2026_06_13_abc123
         """
         from scitex_agentic_journal._submit import (
             Gate1Failure,
             SubmissionLoadError,
             load_submission,
-            persist_verdict,
             run_gate1,
         )
 
@@ -64,10 +80,7 @@ def register_submit_command(main_group: click.Group) -> None:
             # `GateFailure.__str__` already produces the canonical
             # `GATE-1 FAIL [<check>]: <reason> -- <detail>` line.
             raise click.ClickException(str(f.wrapped)) from f
-        try:
-            persisted = persist_verdict(verdict)
-        except SubmissionLoadError as e:
-            raise click.ClickException(str(e)) from e
+        persisted = _save_verdict(verdict)
         click.echo(f"GATE-1 PASS submission_id={persisted.submission_id}")
 
 

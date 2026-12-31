@@ -8,6 +8,7 @@ load review.json → DecisionEngine → persist decision.json.
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +71,145 @@ def home_with_review(tmp_path: Path):
             os.environ.pop("SCITEX_AGENTIC_JOURNAL_HOME", None)
         else:
             os.environ["SCITEX_AGENTIC_JOURNAL_HOME"] = original
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("submission_id", "sub_2026_06_13_def456", "expected submission_id {sid}"),
+        ("submission_id", None, "expected submission_id {sid}"),
+        ("gate", "gate2", "not a passing Gate-1 record"),
+        ("verdict", "fail", "not a passing Gate-1 record"),
+        ("verdict", None, "not a passing Gate-1 record"),
+    ],
+)
+def test_decide_requires_matching_gate_id_and_pass(
+    home_with_review, split_runner, field, value, reason
+):
+    # Arrange
+    folder = home_with_review / "submissions" / "sub_2026_06_13_abc123"
+    path = folder / "gate1.json"
+    gate = json.loads(path.read_text(encoding="utf-8"))
+    gate[field] = value
+    path.write_text(json.dumps(gate), encoding="utf-8")
+    # Act
+    result = split_runner.invoke(cli_main, ["decide", folder.name])
+    # Assert
+    assert (
+        result.exit_code == 1
+        and not result.stdout
+        and "gate1.json" in result.stderr
+        and reason.format(sid=folder.name) in result.stderr
+        and not (folder / "decision.json").exists()
+    ), result.output
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [(b"\xff", "UTF-8"), (b"[" * 10000, "nested"), (b"[]", "JSON object")],
+)
+def test_decide_reports_unreadable_review(home_with_review, split_runner, data, reason):
+    # Arrange
+    sid = "sub_2026_06_13_abc123"
+    folder = home_with_review / "submissions" / sid
+    (folder / "review.json").write_bytes(data)
+    # Act
+    result = split_runner.invoke(cli_main, ["decide", sid])
+    # Assert
+    assert (
+        result.exit_code == 1
+        and not result.stdout
+        and "review.json" in result.stderr
+        and reason in result.stderr
+        and not (folder / "decision.json").exists()
+    ), result.output
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("submission_id", "other"),
+        ("record.submission_id", "other"),
+        ("record.reproducibility.passed", "false"),
+        ("record.claim_verify", []),
+        ("record.claim_verify.green_claim_ids", "claim"),
+        ("record.claim_verify.red_claim_ids", [None]),
+        ("record.novelty.overlap_score", True),
+        ("record.novelty.overlap_score", "NaN"),
+        ("record.novelty.overlap_score", 1.1),
+        ("record.methodology.criticisms", {}),
+    ],
+)
+def test_decide_refuses_invalid_review_fields(
+    home_with_review, split_runner, field, value
+):
+    # Arrange
+    sid = "sub_2026_06_13_abc123"
+    folder = home_with_review / "submissions" / sid
+    path = folder / "review.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    block = payload
+    *keys, name = field.split(".")
+    for key in keys:
+        block = block[key]
+    block[name] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    # Act
+    result = split_runner.invoke(cli_main, ["decide", sid])
+    # Assert
+    assert (
+        result.exit_code == 1
+        and not result.stdout
+        and "review.json" in result.stderr
+        and name in result.stderr
+        and not (folder / "decision.json").exists()
+    ), result.output
+
+
+@pytest.mark.parametrize(
+    ("section", "field"),
+    [
+        ("claim_verify", "green_claim_ids"),
+        ("claim_verify", "red_claim_ids"),
+        ("methodology", "criticisms"),
+    ],
+)
+def test_decide_refuses_missing_rule_inputs(
+    home_with_review, split_runner, section, field
+):
+    # Arrange
+    sid = "sub_2026_06_13_abc123"
+    folder = home_with_review / "submissions" / sid
+    path = folder / "review.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["record"][section].pop(field)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    # Act
+    result = split_runner.invoke(cli_main, ["decide", sid])
+    # Assert
+    assert (
+        result.exit_code == 1
+        and field in result.stderr
+        and not (folder / "decision.json").exists()
+    ), result.output
+
+
+def test_decide_reports_blocked_save_without_receipt(home_with_review, split_runner):
+    # Arrange
+    sid = "sub_2026_06_13_abc123"
+    destination = home_with_review / "submissions" / sid / "decision.json"
+    destination.mkdir()
+    # Act
+    result = split_runner.invoke(cli_main, ["decide", sid])
+    # Assert
+    assert (
+        result.exit_code == 1
+        and not result.stdout
+        and "decision.json" in result.stderr
+        and "write access" in result.stderr
+        and "Traceback" not in result.stderr
+        and destination.is_dir()
+    ), result.output
 
 
 def test_decide_exits_zero_against_review_record(home_with_review: Path) -> None:
@@ -211,10 +351,36 @@ def test_decide_reject_verdict_on_fatal_methodology(tmp_path: Path) -> None:
     assert "verdict=reject" in result.output
 
 
+@pytest.mark.parametrize(
+    "args", [["decide", "--help"], ["skills", "get", "13_review-and-decision"]]
+)
+def test_decide_guidance_explains_unconfirmed_save(home_with_review, args):
+    # Arrange
+    runner = CliRunner()
+    sid = "sub_2026_06_13_abc123"
+    path = home_with_review / "submissions" / sid / "decision.json"
+    # Act
+    result = runner.invoke(cli_main, ["decide", sid])
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    guide = runner.invoke(cli_main, args)
+    text = " ".join(guide.stdout.split())
+    # Assert
+    assert (
+        result.exit_code == guide.exit_code == 0
+        and result.stdout.startswith(f"DECISION submission_id={sid}")
+        and "decision.json" in text
+        and "before retrying" in text
+        and "written_at_utc" in saved
+        and "written_at_utc" in text
+        and "human approval" in text
+    ), guide.output
+
+
 def test_decide_help_renders_cleanly() -> None:
     # Arrange
     runner = CliRunner()
     # Act
     result = runner.invoke(cli_main, ["decide", "--help"])
     # Assert
-    assert result.exit_code == 0
+    text = " ".join(result.stdout.split())
+    assert result.exit_code == 0 and "requires a live review" in text
