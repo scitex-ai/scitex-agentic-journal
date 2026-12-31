@@ -105,6 +105,42 @@ jobs:
           python -m build
           test -n "$(ls -A dist 2>/dev/null)" || { echo "::error::dist/ empty"; exit 1; }
 
+      - name: Install offline scanner
+        run: python -m pip install detect-secrets==1.5.0
+
+      - name: Scan tracked source files
+        run: |
+          set -euo pipefail
+          if ! git ls-files -z | xargs -0 detect-secrets-hook -n -c 2 >/dev/null 2>&1; then
+            echo "::error::Secret scan failed for tracked files"
+            exit 1
+          fi
+
+      - name: Scan wheel and source distribution
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          files=(dist/*)
+          wheels=(dist/*.whl)
+          sources=(dist/*.tar.gz)
+          if (( ${#files[@]} != 2 || ${#wheels[@]} != 1 || ${#sources[@]} != 1 )); then
+            echo "::error::Expected exactly one wheel and one source distribution"
+            exit 1
+          fi
+          scan_dir=$(mktemp -d "$RUNNER_TEMP/journal.XXXXXXXX")
+          python -m zipfile -e "${wheels[0]}" "$scan_dir/wheel"
+          mkdir "$scan_dir/source"
+          tar -xzf "${sources[0]}" -C "$scan_dir/source"
+          cd "$scan_dir"
+          for tree in wheel source; do
+            # Stay offline (-n) and keep possible matches out of public logs.
+            find "$tree" -type f -print0 > "$tree.list"
+            if [[ ! -s "$tree.list" ]] || ! xargs -0 detect-secrets-hook -n -c 2 < "$tree.list" >/dev/null 2>&1; then
+              echo "::error::Secret scan failed for $tree"
+              exit 1
+            fi
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist
