@@ -55,7 +55,7 @@ def register_submit_command(main_group: click.Group) -> None:
         place for review. If the save fails, check for a matching
         record before retrying to avoid a duplicate.
 
-        Example command and output
+        Example:
 
         \b
         scitex-agentic-journal submit ./paper/

@@ -51,6 +51,7 @@ def test_legacy_submit_help_explains_record_and_retry() -> None:
         and "~/.scitex/agentic-journal" in text
         and f"submissions/<id>/{GATE1_RECORD_FILENAME}" in text
         and "before retrying" in text
+        and "Example:" in lines
         and "scitex-agentic-journal submit ./paper/" in lines
         and any(line.startswith("GATE-1 PASS submission_id=") for line in lines)
     ), result.output

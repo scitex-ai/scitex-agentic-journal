@@ -30,10 +30,11 @@ from scitex_agentic_journal._publish._live_paper_proxy import LivePaperProxy
 from scitex_agentic_journal._publish._load_records import (
     PublishLoadError,
     PublishRecords,
+    _submission_dir,
     load_submission_records,
 )
 from scitex_agentic_journal._publish._types import PersistentId
-from scitex_agentic_journal._records import journal_home, record_lock, write_text_atomic
+from scitex_agentic_journal._records import RecordError, record_lock, write_text_atomic
 
 
 PUBLISHED_DIRNAME = "published"
@@ -162,16 +163,18 @@ def publish_submission(
         Whatever the port raises on transport failure. No silent
         fallback; M5 fails loud and stays out of the way.
     """
-    records = load_submission_records(submission_id, home=home)
     if isinstance(port, LocalFilesystemLivePaperPort):
-        folder = journal_home(home).absolute() / "submissions" / submission_id
-        with record_lock(folder):
-            current = load_submission_records(submission_id, home=home)
-            if current != records:
-                raise PublishLoadError(
-                    "Publication inputs changed. Inspect the current records and retry."
-                )
-            return port.publish(build_bundle(current))
+        folder = _submission_dir(submission_id, home)
+        # Pin record generations while waiting. Verify the manuscript once,
+        # with the submission lock held through the local handoff.
+        names = ("gate1.json", "review.json", "decision.json", "persistent_id.json")
+        try:
+            with record_lock(folder, unchanged=tuple(folder / name for name in names)):
+                records = load_submission_records(submission_id, home=home)
+                return port.publish(build_bundle(records))
+        except RecordError as exc:
+            raise PublishLoadError(str(exc)) from exc
+    records = load_submission_records(submission_id, home=home)
     proxy = LivePaperProxy(port)
     return proxy.publish(
         submission_id=records.submission_id,

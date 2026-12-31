@@ -81,6 +81,17 @@ def _read_json(path: Path, *, missing_msg: str) -> dict:
         raise PublishLoadError(str(e)) from e
 
 
+def _submission_dir(submission_id: str, home: Path | None) -> Path:
+    root = journal_home(home)
+    submission_dir = root / "submissions" / submission_id
+    if not submission_dir.is_dir():
+        raise PublishLoadError(
+            f"no persisted submission at {submission_dir}. "
+            "Check the submission ID and SCITEX_AGENTIC_JOURNAL_HOME."
+        )
+    return submission_dir
+
+
 def load_submission_records(
     submission_id: str,
     *,
@@ -104,13 +115,7 @@ def load_submission_records(
         verdict is not ``"accept"``, or the decision was made on other
         files or records than there are now.
     """
-    root = journal_home(home)
-    submission_dir = root / "submissions" / submission_id
-    if not submission_dir.is_dir():
-        raise PublishLoadError(
-            f"no persisted submission at {submission_dir}. "
-            "Check the submission ID and SCITEX_AGENTIC_JOURNAL_HOME."
-        )
+    submission_dir = _submission_dir(submission_id, home)
 
     # ----- gate1.json (manuscript / bundle dir) -----------------------------
     gate1_path = submission_dir / "gate1.json"
